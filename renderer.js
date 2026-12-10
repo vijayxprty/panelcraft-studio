@@ -1,5 +1,6 @@
 import { backgroundArt } from './backgrounds.js';
 import { characterArt, propArt } from './cast.js';
+import { customTypeface, fontFor, installFonts, svgFonts } from './font-library.js';
 
 const paths = {
   chevron:'<path d="m9 18 6-6-6-6"/>', down:'<path d="m6 9 6 6 6-6"/>', plus:'<path d="M12 5v14M5 12h14"/>', minus:'<path d="M5 12h14"/>',
@@ -37,10 +38,11 @@ export const fileSlug = (name) => String(name).normalize('NFKD').replace(/[^a-z0
 export const transparent = '#ffffff00';
 export const layerIcons = { character:'figure', prop:'prop', text:'text', bubble:'bubble', shape:'shapes', drawing:'pen', image:'landscape' };
 const colors = ['#2b2341','#fff7f1','#c9b9ff','#ffcf62','#f17d85','#6dcbba'];
+let nextMask=0;
 
-function textLines(text, maxWidth, fontSize, maximum) {
+function textLines(text, maxWidth, fontSize, maximum, family) {
   const ctx = textLines.context || (textLines.context = document.createElement('canvas').getContext('2d'));
-  ctx.font = `600 ${fontSize}px Arial, sans-serif`;
+  ctx.font = `600 ${fontSize}px ${family}`;
   let lines = [];
   for (const paragraph of String(text || '').split('\n')) {
     let line = '';
@@ -71,16 +73,21 @@ function textLines(text, maxWidth, fontSize, maximum) {
   return lines;
 }
 
-function copyText(layer, bubble) {
+function copyText(layer, bubble, project) {
   const {width:w,height:h} = layer;
   const pad = bubble ? Math.min(24,w * .09) : 7;
   const bubbleHeight = bubble && layer.style !== 'caption' ? h * .79 : h;
   const fontSize = Math.min(bubbleHeight * .7, layer.fontSize || 28);
   const lineHeight = fontSize * 1.22;
   const innerHeight = bubbleHeight - Math.min(bubbleHeight * .15, 12);
-  const lines = textLines(layer.text, Math.max(8, w - pad * 2), fontSize, Math.max(1, Math.floor(innerHeight / lineHeight)));
+  const custom=fontFor(project,layer);
+  const family=custom?`${customTypeface(custom.id)},Arial,sans-serif`:{serif:'Georgia,serif',mono:'Courier New,monospace',rounded:'Trebuchet MS,sans-serif'}[layer.font]||'Arial,sans-serif';
+  const align=bubble?'center':layer.align || 'left';
+  const anchor={left:'start',center:'middle',right:'end'}[align];
+  const x={left:pad,center:w/2,right:w-pad}[align];
+  const lines = textLines(layer.text, Math.max(8, w - pad * 2), fontSize, Math.max(1, Math.floor(innerHeight / lineHeight)),family);
   const start = bubbleHeight / 2 - (lines.length - 1) * lineHeight / 2;
-  const text = `<text x="${bubble ? w/2:pad}" y="${start}" dominant-baseline="central" text-anchor="${bubble?'middle':'start'}" font-family="Arial,sans-serif" font-size="${fontSize}" font-weight="600" fill="${escapeHtml(layer.color || colors[0])}">${lines.map((line,index) => `<tspan x="${bubble?w/2:pad}" dy="${index ? lineHeight : 0}">${escapeHtml(line)}</tspan>`).join('')}</text>`;
+  const text = `<text x="${x}" y="${start}" dominant-baseline="central" text-anchor="${anchor}" font-family="${family}" font-size="${fontSize}" font-weight="600" fill="${escapeHtml(layer.color || colors[0])}">${lines.map((line,index) => `<tspan x="${x}" dy="${index ? lineHeight : 0}">${escapeHtml(line)}</tspan>`).join('')}</text>`;
   if (!bubble) return text;
   const style = layer.style || 'speech';
   const fill = escapeHtml(layer.fill || colors[1]);
@@ -117,14 +124,27 @@ function shapeArt(layer) {
   }
 }
 
-function layerArt(layer) {
+function layerArt(layer, project) {
   switch(layer.type) {
     case 'character': return `<svg width="${layer.width}" height="${layer.height}" viewBox="0 0 220 340" overflow="visible">${characterArt(layer.asset,layer.options || {})}</svg>`;
     case 'prop': return `<svg width="${layer.width}" height="${layer.height}" viewBox="0 0 180 180" overflow="visible">${propArt(layer.asset)}</svg>`;
-    case 'text': return copyText(layer,false);
-    case 'bubble': return copyText(layer,true);
+    case 'text': return copyText(layer,false,project);
+    case 'bubble': return copyText(layer,true,project);
     case 'shape': return shapeArt(layer);
-    case 'image': return `<image width="${layer.width}" height="${layer.height}" href="${escapeHtml(layer.src)}" preserveAspectRatio="xMidYMid meet"/>`;
+    case 'image': {
+      const {width,height}=layer;
+      const zoom=(layer.crop || 100)/100;
+      const dx=(width*zoom-width)*(1+(layer.cropX || 0)/100)/2;
+      const dy=(height*zoom-height)*(1+(layer.cropY || 0)/100)/2;
+      const brightness=Math.max(0,(layer.brightness ?? 100)+(layer.exposure || 0)*.65);
+      const id=layer.erasures?.length?`pc-mask-${++nextMask}`:'';
+      const mask=id?`<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}"><rect width="${width}" height="${height}" fill="white"/>${layer.erasures.map(stroke=>{
+        const points=stroke.points.map(([x,y])=>`${round(x*width)},${round(y*height)}`);
+        if (points.length===1) points.push(`${round(stroke.points[0][0]*width+.01,3)},${round(stroke.points[0][1]*height)}`);
+        return `<polyline fill="none" stroke="black" stroke-width="${stroke.width*Math.min(width,height)}" stroke-linecap="round" stroke-linejoin="round" points="${points.join(' ')}"/>`;
+      }).join('')}</mask>`:'';
+      return `<svg width="${width}" height="${height}" overflow="hidden">${mask}<g${id?` mask="url(#${id})"`:''}><image x="${-dx}" y="${-dy}" width="${width*zoom}" height="${height*zoom}" href="${escapeHtml(layer.src)}" style="filter:brightness(${brightness}%) contrast(${layer.contrast ?? 100}%) saturate(${layer.saturation ?? 100}%) grayscale(${layer.grayscale?1:0})" preserveAspectRatio="xMidYMid meet"/></g></svg>`;
+    }
     case 'drawing': {
       const coordinates = (layer.points || []).map(([x,y]) => `${round(x*layer.width)},${round(y*layer.height)}`);
       if (coordinates.length === 1) coordinates.push(coordinates[0]);
@@ -134,13 +154,13 @@ function layerArt(layer) {
   }
 }
 
-function layerMarkup(layer, selectedId, interactive, overlayOnly = false) {
+function layerMarkup(layer, selectedId, interactive, project, overlayOnly = false) {
   const { id, x, y, width:w, height:h, rotation=0, opacity=1, flipX } = layer;
   const active = id === selectedId;
   const handles = [[0,0,'nw'],[w,0,'ne'],[0,h,'sw'],[w,h,'se']];
   const selection = active ? `<rect width="${w}" height="${h}" class="selected-outline" vector-effect="non-scaling-stroke"/>${layer.locked ? '' : handles.map(([hx,hy,direction])=>`<circle class="resize-handle" cx="${hx}" cy="${hy}" r="7.5" data-handle="${direction}" vector-effect="non-scaling-stroke"/>`).join('') + `<path d="M${w/2} 0v-24" class="selected-outline" vector-effect="non-scaling-stroke"/><circle class="resize-handle rotate-handle" cx="${w/2}" cy="-25" r="7.5" data-handle="rotate" vector-effect="non-scaling-stroke"/>`}` : '';
   const hit = interactive && !overlayOnly ? `<rect class="layer-hit" width="${w}" height="${h}" fill="transparent"/>` : '';
-  return `<g ${interactive?`data-layer="${escapeHtml(id)}" class="canvas-layer${layer.locked?' locked':''}"`:''} transform="translate(${x} ${y}) rotate(${rotation}) translate(${-w/2} ${-h/2})">${hit}${overlayOnly ? '' : `<g pointer-events="none" opacity="${opacity}"${flipX?` transform="translate(${w} 0) scale(-1 1)"`:''}>${layerArt(layer)}</g>`}${selection}</g>`;
+  return `<g ${interactive?`data-layer="${escapeHtml(id)}" class="canvas-layer${layer.locked?' locked':''}"`:''} transform="translate(${x} ${y}) rotate(${rotation}) translate(${-w/2} ${-h/2})">${hit}${overlayOnly ? '' : `<g pointer-events="none" opacity="${opacity}"${flipX?` transform="translate(${w} 0) scale(-1 1)"`:''}>${layerArt(layer,project)}</g>`}${selection}</g>`;
 }
 
 export function shotSvg(shot, project, options = {}) {
@@ -149,10 +169,14 @@ export function shotSvg(shot, project, options = {}) {
   const backdrop = shot.background !== 'blank' ? backgroundArt(shot.background) : '';
   const layers = (shot.layers || []).filter(layer => !layer.hidden);
   const selected = interactive && layers.find(layer => layer.id === selectedId);
-  const selectedPosition = selected && layers.indexOf(selected);
+  const extraSelected = new Set(options.selectedIds || []);
+  if (project.fonts?.length) installFonts(project.fonts);
+  const embeddedFonts=options.skipEmbeddedFonts?'':svgFonts(project,layers);
+  if (selected) extraSelected.add(selected.id);
+  const look={noir:'grayscale(1) contrast(1.16)',sepia:'sepia(.54) saturate(.85)',blue:'sepia(.22) hue-rotate(181deg) saturate(.85)',pastel:'contrast(.79) saturate(.84) brightness(1.16)',punch:'contrast(1.22) saturate(1.14)'}[shot.look || project.look];
   const guidesMarkup = guides ? `<path d="M${w/3} 0v${h}m${w/3} ${-h}v${h}M0 ${h/3}h${w}m${-w} ${h/3}h${w}" stroke="#fff" stroke-opacity=".72" stroke-dasharray="6 5" stroke-width="1.5" pointer-events="none"/>` : '';
-  const selectionOverlay = selected && selectedPosition !== layers.length-1 ? layerMarkup(selected,selectedId,true,true) : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" ${interactive ? 'class="canvas-root"' : ''} role="img" aria-label="${escapeHtml(title || shot.title || 'Storyboard frame')}"><rect width="${w}" height="${h}" fill="${escapeHtml(shot.color || '#eeeaf6')}"/>${backdrop ? `<svg width="${w}" height="${h}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" pointer-events="none">${backdrop}</svg>` : ''}${layers.map((layer,index) => layerMarkup(layer,selectedPosition === index && index === layers.length-1 ? selectedId : '',interactive)).join('')}${guidesMarkup}${selectionOverlay || ''}</svg>`;
+  const selectionOverlay=interactive?layers.filter(layer=>extraSelected.has(layer.id)).map(layer=>layerMarkup(layer,layer.id,true,project,true)).join(''):'';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" ${interactive ? 'class="canvas-root"' : ''} role="img" aria-label="${escapeHtml(title || shot.title || 'Storyboard frame')}">${embeddedFonts?`<style>${embeddedFonts}</style>`:''}<g${look?` style="filter:${look}"`:''}><rect width="${w}" height="${h}" fill="${escapeHtml(shot.color || '#eeeaf6')}"/>${backdrop ? `<svg width="${w}" height="${h}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" pointer-events="none">${backdrop}</svg>` : ''}${layers.map(layer=>layerMarkup(layer,'',interactive,project)).join('')}</g>${guidesMarkup}${selectionOverlay}</svg>`;
 }
 
 export function assetSvg(asset, kind) {

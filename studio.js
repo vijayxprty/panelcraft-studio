@@ -1,8 +1,13 @@
 import { backgrounds } from './backgrounds.js';
-import { characters, props, poses, expressions } from './cast.js';
-import { uid, newShot, newProject, demoProject, loadProjects, saveProjects, validateProject, saveFile, svgToCanvas, makeStoryboardPdf, makeZip, shotListCsv } from './project.js';
+import { characters, props, poses, expressions, hairStyles, tops, headAngles, bodyAngles, gestures, stances, accessoryStates } from './cast.js';
+import { uid, newShot, newProject, demoProject, loadProjects, saveProjects, validateProject, saveFile, svgToCanvas, makeStoryboardPdf, makeZip, shotListCsv, looks } from './project.js';
 import { animaticFormat, recordAnimatic } from './animatic.js';
 import { icon, escapeHtml as esc, assetSvg, shotSvg, layerIcons, fileSlug, round } from './renderer.js';
+import { blocksFor, applyScriptBlocks, parseFountain, importScreenplay, exportScreenplay } from './screenplay.js';
+import { bibleWorkspace, scriptWorkspace, projectElements } from './workspace.js';
+import { draftScenes, draftFromIdea, onDeviceDraft, planComposition } from './drafting.js';
+import { makePortfolio, openReviewOptions, renderSharedReview } from './review.js';
+import { readFont, installFonts } from './font-library.js';
 
 const $ = (id) => document.getElementById(id);
 const clone = (value) => structuredClone(value);
@@ -14,7 +19,9 @@ const rails = [
   ['select','cursor','Select','V'],['background','landscape','Backdrop','B'],['character','figure','Cast','C'],['prop','prop','Props','P'],
   null,['text','text','Text','T'],['bubble','bubble','Dialogue','D'],['shape','shapes','Shapes','S'],['pen','pen','Draw','F'],['upload','upload','Upload','U']
 ];
-const modes = [['canvas','cursor','Canvas'],['board','board','Board'],['shot-list','list','Shot list'],['script','script','Script']];
+const modes = [['canvas','cursor','Canvas'],['board','board','Board'],['shot-list','list','Shot list'],['script','script','Script'],['bible','collection','Story bible'],['video','film','Video']];
+const characterOptionLists={pose:poses,expression:expressions,hairStyle:hairStyles,top:tops,headAngle:headAngles,bodyAngle:bodyAngles,gesture:gestures,stance:stances,glasses:accessoryStates,beard:accessoryStates};
+const characterOptionLabels={pose:'Pose',expression:'Expression',hairStyle:'Hairstyle',top:'Clothing cut',headAngle:'Head direction',bodyAngle:'Body direction',gesture:'Arm gesture',stance:'Leg stance',glasses:'Glasses',beard:'Facial hair'};
 const assetTabs = [['background','Backdrops'],['character','Cast'],['prop','Props'],['kit','Sets']];
 const setDefinitions = [
   ['train-kit','Night at the station','City stories','midnight-platform',[['character','mara',.45,.69],['character','jules',.65,.75],['bubble','',.26,.22]]],
@@ -35,7 +42,7 @@ const shapeTypes = [['rect','Rectangle'],['ellipse','Ellipse'],['arrow','Arrow']
 const state = {
   projects: [], active: '', shotId:'', layerId:'', mode:'canvas', tool:'background',
   shelf:'assets', assetKind:'background', query:'', category:'', zoom:1, guides:false,
-  undo:[], redo:[], pen:'#2b2341', penSize:5, playback:null
+  undo:[], redo:[], pen:'#2b2341', penSize:5, playback:null, selection:new Set(), clipboard:[], shotFilter:'', favoritesOnly:false
 };
 const dialog = $('dialog');
 const stageViewport = $('artboard-viewport');
@@ -44,6 +51,14 @@ const workspace = document.querySelector('.studio-layout');
 let saveTimer, toastTimer, interaction, dragShot, videoExport, shelfSignature = '';
 let saveQueue = Promise.resolve();
 const timelineCache = new Map();
+let videoMount, requestedVideo, pendingScript, collaboration, roomReadOnly=false, reuseItems=[];
+const guestRooms=new Map();
+const favorites = new Set(readFavorites());
+
+function readFavorites() {
+  try {const saved=JSON.parse(localStorage.getItem('panelcraft-favorites'));return Array.isArray(saved)?saved:[];}
+  catch {return [];}
+}
 
 function project() { return state.projects.find(item => item.id === state.active); }
 function shotEntries() {
@@ -53,6 +68,8 @@ function shotEntries() {
 }
 function current() { return shotEntries().find(entry => entry.shot.id===state.shotId) || shotEntries()[0]; }
 function getLayer() { return current()?.shot.layers.find(layer => layer.id === state.layerId); }
+function chosenLayers() { return current().shot.layers.filter(layer=>state.selection.has(layer.id) || layer.id===state.layerId); }
+function clearSelection() {state.layerId='';state.selection.clear();}
 function locateShot(id) { return shotEntries().find(entry => entry.shot.id===id); }
 function label(value) { return String(value || '').replace(/(^|[- ])\w/g, (part)=>part.toUpperCase()).replaceAll('-',' '); }
 function toast(message) {
@@ -61,10 +78,11 @@ function toast(message) {
   $('toast').classList.add('show');
   toastTimer=setTimeout(()=>$('toast').classList.remove('show'),2800);
 }
-function pendingSave() {
+function pendingSave({broadcast=true}={}) {
   clearTimeout(saveTimer);
   $('save-status').textContent='Saving…';
   saveTimer=setTimeout(flushSave,180);
+  if (broadcast) collaboration?.publish();
 }
 function flushSave() {
   clearTimeout(saveTimer);
@@ -86,12 +104,14 @@ function remember() {
   state.redo=[];
 }
 function commit(change, options={}) {
+  if (roomReadOnly) { toast('The other participant is editing. Request control in Live room.');return; }
   remember();
   change();
   pendingSave();
   render(options);
 }
 function history(direction) {
+  if (roomReadOnly) return;
   const source = direction === 'undo' ? state.undo : state.redo;
   const target = direction === 'undo' ? state.redo : state.undo;
   if (!source.length) return;
@@ -99,16 +119,20 @@ function history(direction) {
   const prior=source.pop();
   state.projects[state.projects.indexOf(project())]=prior;
   if (!locateShot(state.shotId)) state.shotId=current().shot.id;
-  if (!getLayer()) state.layerId='';
+  if (!getLayer()) clearSelection();
   pendingSave();
   render();
 }
 function selectProject(id) {
   if (!state.projects.some(item=>item.id===id)) return;
   state.active=id;
+  if (project().fonts?.length) {
+    installFonts(project().fonts);
+    void document.fonts.ready.then(()=>{if(state.active===id) render();});
+  }
   try { localStorage.setItem('panelcraft-active',id); } catch {}
   state.shotId=project().scenes[0].shots[0].id;
-  state.layerId='';
+  clearSelection();
   state.mode='canvas';
   state.tool='background';
   state.shelf='assets';
@@ -118,13 +142,15 @@ function selectProject(id) {
   state.undo=[];
   state.redo=[];
   state.zoom=1;
+  state.shotFilter='';
   timelineCache.clear();
   render();
 }
 function selectShot(id) {
   if (!locateShot(id)) return;
   state.shotId=id;
-  state.layerId='';
+  clearSelection();
+  if (state.tool==='mask') state.tool='select';
   state.mode='canvas';
   render();
   const selected = $('timeline-track').querySelector('.shot-card.active');
@@ -189,8 +215,8 @@ function renderCanvas() {
   $('shot-kicker').innerHTML=`<span class="sequence">${entry.tag}</span><span>${esc(entry.scene.title)}</span>`;
   $('shot-title').textContent=entry.shot.title;
   const layer=getLayer();
-  stageViewport.classList.toggle('drawing',state.tool==='pen');
-  stageViewport.innerHTML=shotSvg(entry.shot,project(),{interactive:true,selectedId:state.layerId,guides:state.guides});
+  stageViewport.classList.toggle('drawing',state.tool==='pen' || state.tool==='mask');
+  stageViewport.innerHTML=shotSvg(entry.shot,project(),{interactive:true,selectedId:state.layerId,selectedIds:state.selection,guides:state.guides,skipEmbeddedFonts:true});
   sizeArtboard();
   $('stage-options').innerHTML=
     btn('guide','Guides','grid',`quiet${state.guides?' active':''}`,`aria-pressed="${state.guides}"`) +
@@ -201,7 +227,7 @@ function shotCard(shot, tag, notes=false) {
   const active=shot.id===current().shot.id;
   let preview=timelineCache.get(shot.id);
   if (!preview) {
-    preview=shotSvg(shot,project());
+    preview=shotSvg(shot,project(),{skipEmbeddedFonts:true});
     timelineCache.set(shot.id,preview);
   }
   return `<button type="button" class="shot-card${active?' active':''}" data-action="shot" data-id="${esc(shot.id)}" draggable="true" aria-pressed="${active}" title="${esc(shot.title)}"><span class="shot-preview">${preview}<span class="shot-no">${tag}</span></span><span class="shot-caption">${esc(shot.title)}</span>${notes && shot.notes ? `<p>${esc(shot.notes)}</p>`:''}</button>`;
@@ -221,23 +247,36 @@ function renderTimeline() {
 function renderAlternate() {
   const view=$('alternate-view');
   const scenes=project().scenes;
-  const rows=shotEntries();
+  const columns=project().customColumns || [];
+  const rows=shotEntries().filter(({shot,scene,tag})=>!state.shotFilter || [tag,shot.title,scene.title,shot.location,shot.camera,shot.angle,shot.notes,...shot.layers.filter(item=>item.type==='character'&&!item.hidden).map(item=>item.name),...Object.values(shot.properties || {})].some(value=>String(value||'').toLowerCase().includes(state.shotFilter.toLowerCase())));
   if (state.mode==='board') {
-    view.innerHTML=`<div class="page-header"><h1>Storyboard</h1>${btn('new-scene','Add scene','plus','soft-button')}</div><div class="board-view">${scenes.map((scene,i)=>
+    view.innerHTML=`<div class="page-header"><h1>Storyboard</h1><div class="button-row">${btn('draft-board','Illustrate blank shots','landscape')}${btn('new-scene','Add scene','plus','soft-button')}</div></div><div class="board-view">${scenes.map((scene,i)=>
       `<section class="board-scene" data-scene-drop="${esc(scene.id)}"><header class="board-scene-head"><span class="shot-kicker">Scene ${i+1}</span><h2>${esc(scene.title)}</h2>${ib('scene-settings','Scene settings','dots',`data-id="${esc(scene.id)}"`)}${btn('new-shot','Add shot','plus','quiet',`data-id="${esc(scene.id)}"`)}</header><div class="board-cards">${scene.shots.map((shot,j)=>shotCard(shot,`${i+1}.${String(j+1).padStart(2,'0')}`,true)).join('')}</div></section>`).join('')}</div>`;
   } else if (state.mode==='shot-list') {
-    view.innerHTML=`<div class="page-header"><h1>Shot list</h1>${btn('download-csv','CSV','export','soft-button')}</div><div class="table-scroll"><table><thead><tr><th scope="col">Shot</th><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Angle</th><th scope="col">Location</th><th scope="col">Seconds</th></tr></thead><tbody>${rows.map(({shot,tag})=>{
+    view.innerHTML=`<div class="page-header"><h1>Shot list</h1><div class="button-row">${btn('add-column','Custom property','plus')}${btn('download-csv','CSV','export','soft-button')}</div></div><form id="shot-search" class="shot-search"><input aria-label="Filter shots" name="query" value="${esc(state.shotFilter)}" placeholder="Filter shots by name, cast, or location"><button class="soft-button">Filter</button>${state.shotFilter?btn('clear-shot-filter','Clear filter'):''}</form><div class="table-scroll"><table><thead><tr><th scope="col">Shot</th><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Angle</th><th scope="col">Location</th><th scope="col">Seconds</th><th scope="col">Cast</th>${columns.map(column=>`<th scope="col">${esc(column.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(({shot,tag})=>{
       const attr=(field)=>`aria-label="${esc(field)} for shot ${tag}" data-edit-shot="${esc(shot.id)}" data-field="${field}"`;
       const select=(field,choices)=>`<select ${attr(field)}>${[...new Set([shot[field],...choices])].map(choice=>`<option${choice===shot[field]?' selected':''}>${esc(choice)}</option>`).join('')}</select>`;
-      return `<tr><td><button class="quiet" data-action="shot" data-id="${esc(shot.id)}">${tag}</button></td><td><input ${attr('title')} value="${esc(shot.title)}"></td><td>${select('camera',cameraTypes)}</td><td>${select('angle',angles)}</td><td><input ${attr('location')} value="${esc(shot.location||'')}"></td><td><input ${attr('duration')} type="number" step=".5" min=".5" max="120" value="${shot.duration}"></td></tr>`;
+      return `<tr><td><button class="quiet" data-action="shot" data-id="${esc(shot.id)}">${tag}</button></td><td><input ${attr('title')} value="${esc(shot.title)}"></td><td>${select('camera',cameraTypes)}</td><td>${select('angle',angles)}</td><td><input ${attr('location')} value="${esc(shot.location||'')}"></td><td><input ${attr('duration')} type="number" step=".5" min=".5" max="120" value="${shot.duration}"></td><td>${esc([...new Set(shot.layers.filter(item=>item.type==='character'&&!item.hidden).map(item=>item.name))].join(', ')) || '—'}</td>${columns.map(column=>`<td><input ${attr('property')} data-column="${esc(column.id)}" aria-label="${esc(column.name)} for ${tag}" value="${esc(shot.properties?.[column.id])}" maxlength="400"></td>`).join('')}</tr>`;
     }).join('')}</tbody></table></div>`;
-  } else {
-    view.innerHTML=`<div class="page-header"><h1>Script</h1><div class="button-row">${btn('script-import','Import script','upload','quiet')}${btn('script-export','TXT','export','soft-button')}</div></div><div class="screenplay">${scenes.map((scene,i)=>`<section><h2>${i+1}. ${esc(scene.title)}</h2>${scene.shots.map((shot,j)=>`<article><h3>${j+1}. ${esc(shot.title)}</h3>${longField('Action','notes',shot.notes,`data-edit-shot="${esc(shot.id)}" data-field="notes"`)}${longField('Dialogue','dialogue',shot.dialogue,`data-edit-shot="${esc(shot.id)}" data-field="dialogue"`)}</article>`).join('')}</section>`).join('')}</div>`;
+  } else if (state.mode==='bible') {
+    view.innerHTML=bibleWorkspace(project());
+  } else if (state.mode==='script') {
+    view.innerHTML=scriptWorkspace(project());
+  } else if (state.mode==='video') {
+    if (videoMount) {videoMount.refresh();return;}
+    if (requestedVideo) return;
+    view.innerHTML='<p class="empty">Opening the video timeline…</p>';
+    requestedVideo=import('./timeline.js').then(({mountVideoEditor})=>{
+      if (state.mode==='video') videoMount=mountVideoEditor(view,{getProject:project,commit,toast,saveFile});
+    }).catch(()=>{if (state.mode==='video') view.innerHTML='<p class="empty">The video timeline could not open. Reload to try again.</p>';}).finally(()=>{requestedVideo=null;});
   }
 }
 function lists(kind) {
   switch(kind) {
-    case 'character': return [...(project().cast||[]).map(cast=>({...cast,category:'Saved cast',tags:'saved cast'})),...characters];
+    case 'character': {
+      const saved=state.projects.flatMap(item=>(item.cast || []).map(cast=>({...cast,category:item===project()?'Saved cast':'Other storyboards',tags:`saved cast ${item.title}`})));
+      return [...saved,...characters];
+    }
     case 'background': return backgrounds;
     case 'prop': return props;
     case 'kit': return kits;
@@ -248,7 +287,7 @@ function shelfItems() {
   const kind=state.assetKind;
   const assets=lists(kind);
   const query=state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const matches=assets.filter(asset=>(!state.category || asset.category===state.category) &&
+  const matches=assets.filter(asset=>(!state.category || asset.category===state.category) && (!state.favoritesOnly || favorites.has(asset.id)) &&
     query.every(word=>`${asset.name} ${asset.category} ${asset.tags || ''}`.toLowerCase().includes(word)));
   return {assets,matches};
 }
@@ -272,15 +311,20 @@ function renderAssetContent() {
   $('shelf-content').innerHTML=`<div class="asset-grid">${matches.map(asset=>{
     const selected=kind==='background' && current().shot.background===asset.id;
     const art=kind==='kit' ? assetSvg(backgrounds.find(bg=>bg.id===asset.background) || backgrounds[0],'background') : assetSvg(asset,kind);
-    return `<button type="button" title="${esc(kind==='background'?`Set backdrop: ${asset.name}`:`Add ${asset.name}`)}" class="asset-card${selected?' selected':''}" data-action="add-art" data-id="${esc(asset.id)}">
-    <span class="asset-thumb ${['background','kit'].includes(kind)?'bg':kind}">${art}${selected?`<span class="asset-check">${icon('check',16)}</span>`:''}</span><span class="asset-name">${esc(asset.name)}</span></button>`;
+    const favorite=favorites.has(asset.id);
+    return `<div class="asset-shell"><button type="button" title="${esc(kind==='background'?`Set backdrop: ${asset.name}`:`Add ${asset.name}`)}" class="asset-card${selected?' selected':''}" data-action="add-art" data-id="${esc(asset.id)}">
+    <span class="asset-thumb ${['background','kit'].includes(kind)?'bg':kind}">${art}${selected?`<span class="asset-check">${icon('check',16)}</span>`:''}</span><span class="asset-name">${esc(asset.name)}</span></button><button type="button" class="asset-favorite${favorite?' active':''}" data-action="favorite" data-id="${esc(asset.id)}" aria-label="${favorite?'Remove from favorites':'Add to favorites'}: ${esc(asset.name)}" aria-pressed="${favorite}">${icon('star',15)}</button></div>`;
   }).join('')}</div>`;
 }
 function inspector() {
   const shot=current().shot;
   const layer=getLayer();
+  const selected=chosenLayers();
   let properties='';
-  if (layer) {
+  if (selected.length>1) {
+    properties=`<div class="properties"><h3>${selected.length} layers selected</h3><div class="button-row">${btn('group-layers','Group','layers')}${btn('ungroup-layers','Ungroup','board')}${btn('clone-layer','Duplicate','clone')}${btn('delete-layer','Delete','trash')}</div>
+    <div class="button-row">${btn('align-left','Align left',null)}${btn('align-center','Center horizontally',null)}${btn('align-middle','Center vertically',null)}</div></div>`;
+  } else if (layer) {
     const attr=(key)=>`data-layer-edit="${key}"`;
     const defaults=characters.find(character=>character.id===layer.asset)?.colors || {};
     const colorField=(title,key,fallback)=>{
@@ -288,10 +332,15 @@ function inspector() {
       return inputField(title,key,/^#[0-9a-f]{6}/i.test(color) ? color.slice(0,7) : fallback,'color',attr(key));
     };
     const number=(title,key,value,extra='')=>inputField(title,key,value,'number',`${extra} ${attr(key)}`);
+    const textStyles=selectField('Typeface','font',layer.font || 'sans',[['sans','Sans serif'],['serif','Serif'],['mono','Monospace'],['rounded','Rounded'],...(project().fonts || []).map(font=>[font.id,font.name])],attr('font'))+btn('font-upload','Upload font','upload');
+    const species=characters.find(character=>character.id===layer.asset)?.kind;
+    const characterFields=Object.entries(characterOptionLists).filter(([key])=>species!=='creature' || ['pose','expression'].includes(key)).map(([key,choices])=>
+      selectField(characterOptionLabels[key],key,layer.options?.[key] || choices[0],choices,attr(key))).join('');
     const typeFields = {
-      character:selectField('Pose','pose',layer.options?.pose || 'standing',poses,attr('pose'))+selectField('Expression','expression',layer.options?.expression || 'neutral',expressions,attr('expression'))+colorField('Skin tone','skin','#b87964')+colorField('Clothing','outfit','#bf8a39')+colorField('Hair','hair','#302235'),
-      text:longField('Text','text',layer.text,attr('text')) + number('Text size','fontSize',layer.fontSize,'min="6" max="160"')+colorField('Text color','color','#29213e'),
-      bubble:longField('Dialogue','text',layer.text,attr('text'))+selectField('Style','style',layer.style,['speech','thought','caption'],attr('style'))+number('Text size','fontSize',layer.fontSize,'min="6" max="160"')+colorField('Fill','fill','#fff7ef')+colorField('Text color','color','#29213e'),
+      character:characterFields+(species==='creature'?'':colorField('Skin tone','skin','#b87964')+colorField('Clothing','outfit','#bf8a39')+colorField('Hair','hair','#302235')),
+      text:longField('Text','text',layer.text,attr('text')) + number('Text size','fontSize',layer.fontSize,'min="6" max="160"')+colorField('Text color','color','#29213e')+textStyles+selectField('Alignment','align',layer.align || 'left',['left','center','right'],attr('align')),
+      bubble:longField('Dialogue','text',layer.text,attr('text'))+selectField('Style','style',layer.style,['speech','thought','caption'],attr('style'))+number('Text size','fontSize',layer.fontSize,'min="6" max="160"')+colorField('Fill','fill','#fff7ef')+colorField('Text color','color','#29213e')+textStyles,
+      image:number('Brightness %','brightness',layer.brightness ?? 100,'min="20" max="200"')+number('Exposure','exposure',layer.exposure ?? 0,'min="-100" max="100"')+number('Contrast %','contrast',layer.contrast ?? 100,'min="0" max="200"')+number('Saturation %','saturation',layer.saturation ?? 100,'min="0" max="200"')+number('Crop zoom %','crop',layer.crop ?? 100,'min="100" max="300"')+number('Crop X','cropX',layer.cropX ?? 0,'min="-100" max="100"')+number('Crop Y','cropY',layer.cropY ?? 0,'min="-100" max="100"')+selectField('Black and white','grayscale',layer.grayscale?'on':'off',['off','on'],attr('grayscale')),
       shape:selectField('Shape','shape',layer.shape,shapeTypes,attr('shape'))+colorField('Fill','fill','#c9b9ff')+colorField('Stroke','stroke','#29213e')+number('Stroke width','widthPx',layer.widthPx || 4,'min="1" max="50"'),
       drawing:colorField('Ink','stroke','#29213e')+number('Thickness','widthPx',layer.widthPx || 4,'min="1" max="50"')
     };
@@ -301,13 +350,14 @@ function inspector() {
       ${number('X','x',round(layer.x),'step=".1"')}${number('Y','y',round(layer.y),'step=".1"')}
       ${number('Width','width',round(layer.width),'min="8" step=".1"')}${number('Height','height',round(layer.height),'min="8" step=".1"')}
       ${number('Angle','rotation',round(layer.rotation||0),'step="1"')}${number('Opacity %','opacity',Math.round((layer.opacity ?? 1)*100),'min="0" max="100"')}
-      </div><div class="button-row">${ib('layer-up','Raise layer','arrowUp')}${ib('layer-down','Lower layer','arrowDown')}${ib('flip-layer','Flip horizontally','flip')}${ib('clone-layer','Duplicate layer','clone')}${layer.type==='character'?btn('save-cast','Save to cast','star','soft-button'):''}</div></div>`;
+      </div><div class="button-row">${ib('layer-up','Raise layer','arrowUp')}${ib('layer-down','Lower layer','arrowDown')}${ib('flip-layer','Flip horizontally','flip')}${ib('clone-layer','Duplicate layer','clone')}${layer.type==='character'?btn('save-cast','Save to cast','star','soft-button'):''}</div>
+      ${layer.type==='image'&&!layer.locked?`<div class="button-row">${btn('mask-mode',state.tool==='mask'?'Finish erasing':'Erase image area','pen','soft-button')}${layer.erasures?.length?btn('clear-mask','Restore erased areas','undo'):''}</div>${state.tool==='mask'?'<p class="small-meta">Drag over the selected image to erase.</p>':''}`:''}</div>`;
   } else {
     properties=`<div class="properties"><div class="panel-head"><h3>Backdrop</h3>${shot.background!=='blank'?ib('clear-background','Remove backdrop artwork','trash'):''}</div>
       <div class="alt-color">${colorSwatches.map(color=>`<button type="button" title="Set background ${color}" aria-label="Set background ${color}" class="swatch" data-action="background-color" data-id="${color}" style="background:${color}"></button>`).join('')}</div>
-      ${inputField('Custom color','canvas-color',shot.color,'color','data-canvas-color')}</div>`;
+      ${inputField('Custom color','canvas-color',shot.color,'color','data-canvas-color')}${selectField('Shot look','shot-look',shot.look || '',[['','Use project look'],...looks],'data-shot-look')}${btn('reuse-elements','Reuse from projects','collection')}</div>`;
   }
-  return properties+`<div class="layer-panel"><div class="panel-head"><h3>Layers</h3><span class="small-meta">${shot.layers.length}</span></div><div class="layer-list">${[...shot.layers].reverse().map(item=>`<div class="layer-row${item.id===state.layerId?' active':''}"><button type="button" data-action="select-layer" data-id="${esc(item.id)}" title="${esc(item.name)}">${icon(layerIcons[item.type],15)}<span>${esc(item.name)}</span></button>
+  return properties+`<div class="layer-panel"><div class="panel-head"><h3>Layers</h3><span class="small-meta">${shot.layers.length}</span></div>${shot.layers.length>1?'<p class="small-meta">Shift-click to select multiple layers.</p>':''}<div class="layer-list">${[...shot.layers].reverse().map(item=>`<div class="layer-row${item.id===state.layerId || state.selection.has(item.id)?' active':''}"><button type="button" data-action="select-layer" data-id="${esc(item.id)}" title="${esc(item.name)}">${icon(layerIcons[item.type],15)}<span>${item.group?'↳ ':''}${esc(item.name)}</span></button>
     ${ib('hide-layer',item.hidden?'Show layer':'Hide layer',item.hidden?'eyeOff':'eye',`data-id="${esc(item.id)}"`)}${ib('lock-layer',item.locked?'Unlock layer':'Lock layer',item.locked?'lock':'unlock',`data-id="${esc(item.id)}"`)}</div>`).join('') || '<p class="small-meta">Add an asset to start layering this shot.</p>'}</div></div>`;
 }
 function renderShelf() {
@@ -323,14 +373,14 @@ function renderShelf() {
     shelfSignature='';
     return;
   }
-  const signature=JSON.stringify([kind,state.query,state.category,kind==='background' ? current().shot.background : null,kind==='character'?project().cast:null,state.pen,state.penSize]);
+  const signature=JSON.stringify([kind,state.query,state.category,kind==='background' ? current().shot.background : null,kind==='character'?state.projects.map(item=>item.cast):null,state.pen,state.penSize,state.favoritesOnly]);
   if (signature===shelfSignature) return;
   const assetsInKind=lists(kind);
   const categories=[...new Set(assetsInKind.map(asset=>asset.category))].sort();
   const controls=['pen','shape'].includes(kind) ? '' : `<label class="search-wrap">${icon('search',16)}<input id="asset-query" aria-label="Search illustrations" type="search" placeholder="Search illustrations…" value="${esc(state.query)}"></label>`;
   $('shelf-controls').innerHTML=`<div class="shelf-controls">${controls}
     <div class="asset-tabs" aria-label="Asset types">${assetTabs.map(([id,title])=>btn('asset-tab',title,null,`asset-tab${kind===id?' active':''}`,`data-id="${id}" aria-pressed="${kind===id}"`)).join('')}</div>
-    ${assetsInKind.length ? `<div class="category-row"><select class="category-select" id="asset-category" aria-label="Filter by collection"><option value="">All collections</option>${categories.map(category=>`<option${category===state.category?' selected':''}>${esc(category)}</option>`).join('')}</select><span id="asset-count"></span></div>`:''}</div>`;
+    ${assetsInKind.length ? `<div class="category-row"><select class="category-select" id="asset-category" aria-label="Filter by collection"><option value="">All collections</option>${categories.map(category=>`<option${category===state.category?' selected':''}>${esc(category)}</option>`).join('')}</select><span id="asset-count"></span>${btn('favorite-filter','', 'star',`icon-button${state.favoritesOnly?' active':''}`,`title="Favorite assets" aria-label="Favorite assets" aria-pressed="${state.favoritesOnly}"`)}</div>`:''}</div>`;
   renderAssetContent();
   if (!shelfSignature || !shelfSignature.startsWith(`["${kind}"`)) content.scrollTop=0;
   shelfSignature=signature;
@@ -344,6 +394,8 @@ function render({preserveAssets=false}={}) {
   $('mode-switch').innerHTML=modes.map(([mode,glyph,title])=>btn('mode',title,glyph,`mode-button${state.mode===mode?' active':''}`,`data-id="${mode}" aria-pressed="${state.mode===mode}"`)).join('');
   $('edit-view').hidden=state.mode!=='canvas';
   $('alternate-view').hidden=state.mode==='canvas';
+  if (state.mode!=='video' && videoMount) {videoMount.destroy();videoMount=null;}
+  workspace.classList.toggle('wide-mode',['video','script','shot-list','bible'].includes(state.mode));
   timelineCache.clear();
   if (state.mode==='canvas') {
     renderCanvas();
@@ -391,6 +443,7 @@ function addAsset(type, asset, data={}) {
   const layer={...makeLayer(type,asset),...data};
   commit(()=>{
     current().shot.layers.push(layer);
+    state.selection.clear();
     state.layerId=layer.id;
     state.mode='canvas';
     state.tool='select';
@@ -429,13 +482,27 @@ function changeLayerOrder(direction) {
   commit(()=>{ [layers[position],layers[next]]=[layers[next],layers[position]]; });
 }
 function cloneLayer() {
-  const layer=getLayer();
-  if (layer) addAsset(layer.type,layer.asset,{...clone(layer),id:uid(),x:layer.x+18,y:layer.y+18,locked:false});
+  const selected=chosenLayers();
+  if (selected.length) pasteLayers(selected);
+}
+function pasteLayers(source) {
+  if (!source?.length) return;
+  const groups=new Map();
+  const additions=source.map(layer=>{
+    if (layer.group && !groups.has(layer.group)) groups.set(layer.group,uid());
+    return {...clone(layer),id:uid(),group:groups.get(layer.group)||'',x:layer.x+18,y:layer.y+18,locked:false};
+  });
+  commit(()=>{
+    current().shot.layers.push(...additions);
+    state.mode='canvas';state.shelf='inspector';state.tool='select';
+    state.layerId=additions.at(-1).id;
+    state.selection=new Set(additions.map(layer=>layer.id));
+  });
 }
 function changeLayer(key,value) {
   const layer=getLayer();
-  if (!layer) return;
-  if (['pose','expression','skin','outfit','hair'].includes(key)) {
+  if (!layer || layer.locked) return;
+  if (key in characterOptionLists || ['skin','outfit','hair'].includes(key)) {
     commit(()=>{
       layer.options ||= {};
       layer.options[key]=value;
@@ -445,6 +512,9 @@ function changeLayer(key,value) {
   const positive=['width','height','fontSize','widthPx'];
   if (positive.includes(key)) value=bounded(value,key==='fontSize'?6:key==='widthPx'?1:8,key==='fontSize'?160:key==='widthPx'?50:10000,layer[key]);
   if (['x','y','rotation'].includes(key)) value=bounded(value,-10000,10000,layer[key]);
+  const ranges={brightness:[20,200,100],contrast:[0,200,100],saturation:[0,200,100],exposure:[-100,100,0],crop:[100,300,100],cropX:[-100,100,0],cropY:[-100,100,0]};
+  if (ranges[key]) value=bounded(value,...ranges[key]);
+  if (key==='grayscale') value=value==='on';
   if (key==='opacity') value=bounded(value,0,100,100)/100;
   if (key==='name') value=value.trim() || 'Layer';
   if (key==='text') value=value.slice(0,3500);
@@ -467,12 +537,13 @@ function projectList() {
   openDialog('Your storyboards',`<div class="dialog-list">${state.projects.map(item=>{
     const shots=item.scenes.reduce((count,scene)=>count+scene.shots.length,0);
     return `<button type="button" class="dialog-item" data-action="open-project" data-id="${esc(item.id)}">${icon('folder',19)}<span class="item-copy"><strong>${esc(item.title)}</strong><small>${item.scenes.length} scenes · ${shots} shots</small></span>${icon(item.id===state.active?'check':'chevron',17)}</button>`;
-  }).join('')}</div>`,btn('open-demo','New demo','film')+btn('import','Import project','upload')+btn('new-project','New storyboard','plus','primary'));
+  }).join('')}</div>`,btn('live-room','Live room','figure')+btn('portfolio','Portfolio','board')+btn('open-demo','New demo','film')+btn('import','Import project','upload')+btn('ideas','Draft from idea','pen')+btn('script-import','Import script','script')+btn('new-project','New storyboard','plus','primary'));
 }
 function projectSettings(isNew=false) {
   openDialog(isNew?'New storyboard':'Project settings',`<div class="field-grid">
     <div class="full">${inputField('Project name','title',isNew?'Untitled storyboard':project().title,'text','required maxlength="120"')}</div>
-    <div class="full">${selectField('Canvas format','format',isNew?'960×540':`${project().width}×${project().height}`,[[`${project().width}×${project().height}`,`Current (${project().width} × ${project().height})`],...Object.entries(formatOptions)].filter(([key],i)=>i!==0 || !(key in formatOptions)))}</div></div>`,
+    <div class="full">${selectField('Canvas format','format',isNew?'960×540':`${project().width}×${project().height}`,[[`${project().width}×${project().height}`,`Current (${project().width} × ${project().height})`],...Object.entries(formatOptions)].filter(([key],i)=>i!==0 || !(key in formatOptions)))}</div>
+    <div class="full">${selectField('Project look','look',isNew?'original':project().look || 'original',looks)}</div></div>`,
     (isNew?'':btn('remove-project-confirm','Delete project','trash','quiet danger')) +
     btn('close','Cancel') + `<button type="submit" data-submit="${isNew?'create-project':'update-project'}" class="primary">${isNew?'Create storyboard':'Save project settings'}</button>`);
 }
@@ -499,10 +570,12 @@ function showExport() {
   const count=shotEntries().length;
   const items=[
     ['download-png','landscape','PNG frame','Download the current shot as a high-resolution image.'],
+    ...(typeof navigator.share==='function' && typeof navigator.canShare==='function' ? [['download-native-share','export','Share frame to an app','Open your device’s share menu for the current shot.']] : []),
     ['download-svg','shapes','SVG frame','Download the current shot as a vector image.'],
     ['download-pdf','script','Storyboard PDF',`Export all ${count} shots with camera details, action and dialogue.`],
+    ['download-pptx','board','Storyboard PowerPoint','Create a presentation with one illustrated shot per slide and editable notes.'],
     ['download-zip','film','PNG sequence (ZIP)','Download numbered shots at double resolution.'],
-    ...(animaticFormat() ? [['download-animatic','play','Animatic video','Record a silent video using the storyboard’s shot timings.']] : []),
+    ...(animaticFormat() ? [['download-animatic','play','Silent animatic (hard cuts)','Record a quick silent video. Use the Video workspace to include transitions and audio.']] : []),
     ['download-csv','list','Shot list (CSV)','Export shot names, locations, camera settings and timing.'],
     ['download-json','collection','Project backup (JSON)','Keep a copy you can edit again in Panelcraft.']
   ];
@@ -520,7 +593,14 @@ async function download(action,button) {
   const canvas=(shot,scale)=>svgToCanvas(shotSvg(shot,board),board.width,board.height,scale);
   if (button) button.disabled=true;
   try {
-    if (action==='download-png') {
+    if (action==='download-native-share') {
+      const png=await pngBlob(await canvas(entry.shot,2));
+      const files=[new File([png],`${base}-${entry.tag}.png`,{type:'image/png'})];
+      if (!navigator.canShare({files})) throw new Error('This device cannot share PNG files. Download the frame to share it.');
+      await navigator.share({files,title:entry.shot.title});
+      toast('Share menu closed');
+      return;
+    } else if (action==='download-png') {
       saveFile(await pngBlob(await canvas(entry.shot,2)),`${base}-${entry.tag}.png`);
     } else if (action==='download-svg') {
       saveFile(new Blob([shotSvg(entry.shot,board)],{type:'image/svg+xml'}),`${base}-${entry.tag}.svg`);
@@ -531,6 +611,10 @@ async function download(action,button) {
         title:`${tag.replace('-','.')}  ${shot.title}`,notes:shot.notes,dialogue:shot.dialogue,
         meta:`${board.title} / ${scene.title} / ${shot.camera} / ${shot.angle} / ${shot.duration}s`});
       saveFile(await makeStoryboardPdf(pages),`${base}.pdf`);
+    } else if (action==='download-pptx') {
+      toast('Preparing PowerPoint…');
+      const {makeStoryboardDeck}=await import('./deck.js');
+      saveFile(await makeStoryboardDeck(board),`${base}.pptx`);
     } else if (action==='download-zip') {
       toast('Preparing PNG sequence…');
       const files=[];
@@ -595,43 +679,37 @@ function startPlayback() {
   playbackFrame();
 }
 function scriptImport() {
-  openDialog('Import a script',`<p>Paste a script or open a plain text or Fountain file. INT. and EXT. headings start scenes. Paragraphs create shots.</p>
+  openDialog('Import a script',`<p>Paste a script or open a Fountain, Final Draft, Word, or plain-text file. Review the scene breakdown before creating your storyboard.</p>
     ${longField('Script','script','','rows="10" minlength="1" maxlength="160000" required placeholder="EXT. RAILWAY PLATFORM - NIGHT"')}`,
-    btn('script-file','Open a file','upload')+`<button class="primary" type="submit" data-submit="apply-script">Create storyboard</button>`);
+    btn('script-file','Open a file','upload')+`<button class="primary" type="submit" data-submit="apply-script">Review script</button>`);
 }
-function addScript(content) {
-  const lines=content.trim().replace(/\r\n?/g,'\n').split('\n');
-  if (!lines.some(line=>line.trim())) return toast('Enter or open a script to import.');
-  const scenes=[];
-  let scene, block=[];
-  function pushBlock() {
-    if (!block.length) return;
-    if (!scene) { scene={id:uid(),title:'Scene 1',shots:[]}; scenes.push(scene); }
-    if (scene.shots.length<100) {
-      const entry=newShot(`Shot ${scene.shots.length+1}`);
-      entry.notes=block.join('\n').slice(0,6000);
-      scene.shots.push(entry);
+function reviewScript(board) {
+  pendingScript=board;
+  const total=board.scenes.reduce((count,scene)=>count+scene.shots.length,0);
+  openDialog('Review screenplay',`<p>${board.scenes.length} scenes / ${total} shots</p>${inputField('Storyboard name','title',board.title,'text','required maxlength="120"')}
+    <div class="script-import-preview">${board.scenes.slice(0,100).map(scene=>`<label><input type="checkbox" name="scene" value="${esc(scene.id)}" checked> ${esc(scene.title)} <span class="small-meta">${scene.shots.length} ${scene.shots.length===1?'shot':'shots'}</span></label>`).join('')}</div>
+    <label class="checkbox-field"><input name="illustrate" type="checkbox"> Illustrate blank shots from the asset library</label>`,
+    btn('script-import','Back','left')+'<button class="primary" type="submit" data-submit="confirm-script">Create storyboard</button>');
+}
+function draftDialog() {
+  openDialog('Draft from an idea',`<p>Describe the story or paste a list of beats. Panelcraft will compose editable shots from its illustrated library.</p>
+    ${longField('Story idea','idea','','rows="7" minlength="8" maxlength="3500" required placeholder="A detective finds a mysterious ticket at an empty train station."')}
+    ${selectField('Look','look','original',looks)}<label class="checkbox-field"><input name="on-device" type="checkbox"> Write a screenplay with on-device AI when available</label>`,
+    '<button class="primary" type="submit" data-submit="draft-idea">Draft storyboard</button>');
+}
+async function buildDraft(data,button) {
+  const idea=String(data.get('idea')||'').trim();
+  if (idea.length<8) {toast('Enter a story idea to start a project.');return;}
+  button.disabled=true;
+  try {
+    let draft=null;
+    if (data.has('on-device')) {
+      try { draft=await onDeviceDraft(idea,data.get('look')); } catch {}
     }
-    block=[];
-  }
-  for (const line of lines) {
-    const trimmed=line.trim();
-    if (/^(?:\.?INT\.?\s*\/\s*EXT\.?|\.?EXT\.?\s*\/\s*INT\.?|\.?INT\.|\.?EXT\.|I\/E\.)\s/i.test(trimmed)) {
-      pushBlock();
-      if (scenes.length>=45) break;
-      scene={id:uid(),title:trimmed.replace(/^\./,'').slice(0,120),shots:[]}; scenes.push(scene);
-    } else if (trimmed) block.push(line);
-    else pushBlock();
-  }
-  pushBlock();
-  for (const item of scenes) if (!item.shots.length) item.shots.push(newShot('Shot 1'));
-  const board=newProject('Imported screenplay');
-  board.scenes=scenes;
-  state.projects.push(board);
-  selectProject(board.id);
-  pendingSave();
-  dialog.close();
-  toast('Script imported as a new storyboard');
+    state.projects.push(draft || draftFromIdea(idea,data.get('look')));
+    selectProject(state.projects.at(-1).id);pendingSave();dialog.close();
+    toast(draft?'On-device screenplay and storyboard drafted':'Storyboard drafted from the art library');
+  } finally {button.disabled=false;}
 }
 function help() {
   const shortcuts=[['Select','V'],['Backdrop / Cast / Props','B / C / P'],['Text / Dialogue / Shapes','T / D / S'],['Draw / Upload','F / U'],['Undo','Ctrl/⌘ Z'],['Redo','Ctrl/⌘ Shift Z'],['Duplicate layer','Ctrl/⌘ D'],['Delete selected layer','Delete'],['Move layer','Arrow keys'],['Move layer by 10','Shift + arrow keys'],['Clear selection','Esc']];
@@ -645,12 +723,28 @@ function pointOnCanvas(event) {
   const {width,height}=project();
   return {x:(event.clientX-rect.left)*width/rect.width,y:(event.clientY-rect.top)*height/rect.height};
 }
+function pointOnImage(point,layer) {
+  const radians=(layer.rotation || 0)*Math.PI/180;
+  const dx=point.x-layer.x,dy=point.y-layer.y;
+  const x=.5+(dx*Math.cos(radians)+dy*Math.sin(radians))/layer.width;
+  return [layer.flipX?1-x:x,.5+(-dx*Math.sin(radians)+dy*Math.cos(radians))/layer.height];
+}
 function beginPointer(event) {
-  if (event.button!==0 || !project() || interaction) return;
+  if (event.button!==0 || !project() || interaction || roomReadOnly) return;
   const point=pointOnCanvas(event);
   if (!point) return;
   const target=event.target.closest('[data-layer]');
-  if (state.tool==='pen') {
+  if (state.tool==='mask') {
+    const layer=getLayer();
+    if (!layer || layer.type!=='image' || layer.locked || (layer.erasures || []).length>=100) return;
+    const coordinates=pointOnImage(point,layer);
+    if (coordinates.some(value=>value<0 || value>1)) return;
+    const draft={width:Math.min(.22,Math.max(.025,24/Math.min(layer.width,layer.height))),points:[coordinates]};
+    const prior=clone(project());
+    (layer.erasures ||= []).push(draft);
+    interaction={id:event.pointerId,kind:'mask',layer,draft,prior};
+    renderCanvas();
+  } else if (state.tool==='pen') {
     const draft=makeLayer('drawing');
     Object.assign(draft,{x:project().width/2,y:project().height/2,width:project().width,height:project().height,
       points:[[point.x/project().width,point.y/project().height]],stroke:state.pen,widthPx:state.penSize});
@@ -660,17 +754,20 @@ function beginPointer(event) {
     interaction.preview=temp;
     stageViewport.firstElementChild.append(temp);
   } else if (target) {
-    state.layerId=target.dataset.layer;
+    const clicked=layerById(target.dataset.layer);
+    if (event.shiftKey) {selectLayer(clicked,true);return;}
+    if (!state.selection.has(clicked?.id)) selectLayer(clicked,false,false);
+    else state.layerId=clicked.id;
     const layer=getLayer();
     if (!layer) return;
     state.tool='select';
     state.shelf='inspector';
     const handle=event.target.dataset.handle;
     if (!layer.locked) interaction={id:event.pointerId,kind:handle==='rotate'?'rotate':handle?'resize':'move',point,handle,
-      original:clone(layer),layer,prior:clone(project()),shot:current().shot};
+      original:clone(layer),layer,others:chosenLayers().filter(other=>other.id!==layer.id&&!other.locked).map(other=>({layer:other,x:other.x,y:other.y})),prior:clone(project()),shot:current().shot};
     render();
   } else {
-    if (state.layerId) { state.layerId=''; render(); }
+    if (state.layerId) { clearSelection();render(); }
     return;
   }
   if (interaction) {
@@ -683,6 +780,13 @@ function movePointer(event) {
   if (!active || event.pointerId!==active.id) return;
   const point=pointOnCanvas(event);
   if (!point) return;
+  if (active.kind==='mask') {
+    const next=pointOnImage(point,active.layer).map(value=>Math.max(0,Math.min(1,value)));
+    const last=active.draft.points.at(-1);
+    if (active.draft.points.length<1500 && Math.hypot(next[0]-last[0],next[1]-last[1])>.004) active.draft.points.push(next);
+    if (!active.repaint) active.repaint=requestAnimationFrame(()=>{active.repaint=0;if(interaction===active) renderCanvas();});
+    return;
+  }
   const dx=point.x-active.point.x,dy=point.y-active.point.y;
   if (active.kind==='draw') {
     const {width,height}=project();
@@ -697,8 +801,11 @@ function movePointer(event) {
   const {original,layer}=active;
   const radians=original.rotation*Math.PI/180;
   if (active.kind==='move') {
-    layer.x=round(original.x+dx);
-    layer.y=round(original.y+dy);
+    const groupDx=event.ctrlKey?Math.round((original.x+dx)/16)*16-original.x:dx;
+    const groupDy=event.ctrlKey?Math.round((original.y+dy)/16)*16-original.y:dy;
+    layer.x=round(original.x+groupDx);
+    layer.y=round(original.y+groupDy);
+    for (const other of active.others) {other.layer.x=round(other.x+groupDx);other.layer.y=round(other.y+groupDy);}
   } else if (active.kind==='rotate') {
     const from=Math.atan2(active.point.y-original.y,active.point.x-original.x);
     const to=Math.atan2(point.y-original.y,point.x-original.x);
@@ -723,8 +830,10 @@ function movePointer(event) {
   if (active.kind==='resize') {
     if (!active.repaint) active.repaint=requestAnimationFrame(()=>{ active.repaint=0; if (interaction===active) renderCanvas(); });
   } else {
+    const moved=new Map([layer,...active.others.map(item=>item.layer)].map(item=>[item.id,item]));
     for (const group of stageViewport.querySelectorAll('[data-layer]')) {
-      if (group.dataset.layer===layer.id) group.setAttribute('transform',`translate(${layer.x} ${layer.y}) rotate(${layer.rotation}) translate(${-layer.width/2} ${-layer.height/2})`);
+      const item=moved.get(group.dataset.layer);
+      if (item) group.setAttribute('transform',`translate(${item.x} ${item.y}) rotate(${item.rotation}) translate(${-item.width/2} ${-item.height/2})`);
     }
   }
 }
@@ -734,7 +843,11 @@ function finishPointer(event, canceled=false) {
   interaction=null;
   if (active.repaint) cancelAnimationFrame(active.repaint);
   if (stageViewport.hasPointerCapture(event.pointerId)) stageViewport.releasePointerCapture(event.pointerId);
-  if (active.kind==='draw') {
+  if (active.kind==='mask') {
+    if (canceled) active.layer.erasures.pop();
+    else {state.undo.push(active.prior);if(state.undo.length>40) state.undo.shift();state.redo=[];pendingSave();}
+    render();
+  } else if (active.kind==='draw') {
     if (canceled || active.draft.points.length<2) { active.preview.remove(); return; }
     const layer=active.draft;
     const points=layer.points.map(([x,y])=>[x*layer.width,y*layer.height]);
@@ -747,7 +860,10 @@ function finishPointer(event, canceled=false) {
     layer.points=points.map(([x,y])=>[round((x-minX)/layer.width,5),round((y-minY)/layer.height,5)]);
     commit(()=>{active.shot.layers.push(layer);});
   } else if (active.moved) {
-    if (canceled) Object.assign(active.layer,active.original);
+    if (canceled) {
+      Object.assign(active.layer,active.original);
+      for (const {layer,x,y} of active.others) Object.assign(layer,{x,y});
+    }
     else {
       state.undo.push(active.prior);
       if (state.undo.length>40) state.undo.shift();
@@ -778,25 +894,174 @@ function confirmRemove(title, detail, action, id='') {
   openDialog(title,`<p>${esc(detail)}</p>`,btn('close','Cancel')+btn(action,'Delete','trash','primary',`data-id="${esc(id)}"`));
 }
 function layerById(id) { return current().shot.layers.find(item=>item.id===id); }
+function selectLayer(layer, toggle=false, refresh=true) {
+  if (!layer) return;
+  const related=layer.group?current().shot.layers.filter(other=>other.group===layer.group):[layer];
+  if (!toggle) state.selection.clear();
+  else if (state.layerId) state.selection.add(state.layerId);
+  if (toggle && state.selection.has(layer.id)) related.forEach(item=>state.selection.delete(item.id));
+  else related.forEach(item=>state.selection.add(item.id));
+  state.layerId=state.selection.has(layer.id)?layer.id:[...state.selection].at(-1)||'';
+  if (refresh) {state.shelf='inspector';render();}
+}
 function deleteLayer() {
-  const layer=getLayer();
-  if (!layer || layer.locked) return;
+  const remove=new Set(chosenLayers().filter(layer=>!layer.locked));
+  if (!remove.size) return;
+  commit(()=>{current().shot.layers=current().shot.layers.filter(layer=>!remove.has(layer));clearSelection();});
+}
+function arrangeSelection(action) {
+  const items=chosenLayers().filter(layer=>!layer.locked);
+  if (!items.length) return;
   commit(()=>{
-    const layers=current().shot.layers;
-    layers.splice(layers.indexOf(layer),1);
-    state.layerId='';
+    const group=action==='group-layers'?uid():'';
+    const left=Math.min(...items.map(item=>item.x-item.width/2));
+    for (const item of items) {
+      if (action==='align-left') item.x=left+item.width/2;
+      else if (action==='align-center') item.x=project().width/2;
+      else if (action==='align-middle') item.y=project().height/2;
+      else item.group=group;
+    }
   });
+}
+
+function scriptFormats() {
+  const formats=[['pdf','Screenplay PDF'],['docx','Word document'],['fdx','Final Draft'],['fountain','Fountain'],['txt','Plain text']];
+  openDialog('Export screenplay',`<div class="dialog-list">${formats.map(([id,name])=>btn('screenplay-download',name,'export','dialog-item',`data-id="${id}"`)).join('')}</div>`);
+}
+async function downloadScreenplay(format,button) {
+  button.disabled=true;
+  try {
+    const board=clone(project());
+    saveFile(await exportScreenplay(board,format),`${fileSlug(board.title)}-screenplay.${format}`);
+    toast('Screenplay downloaded');
+  } catch(error) {toast(error.message || 'The screenplay could not be exported.');}
+  finally {button.disabled=false;}
+}
+function scriptDetails() {
+  const data=project().scriptMeta || {};
+  openDialog('Screenplay title page',`<div class="field-grid">${inputField('Written by','author',data.author,'text','maxlength="120"')}${inputField('Credit','credit',data.credit,'text','maxlength="120"')}${inputField('Draft date or version','draft',data.draft,'text','maxlength="120"')}${inputField('Contact','contact',data.contact,'text','maxlength="160"')}</div>`,'<button class="primary" type="submit" data-submit="save-script-details">Save title page</button>');
+}
+function editBlock(action,id,index) {
+  const entry=locateShot(id);
+  if (!entry) return;
+  const blocks=clone(blocksFor(entry.shot));
+  if (action==='add-block') blocks.push({type:'action',text:''});
+  else if (!blocks[index]) return;
+  else if (action==='remove-block') blocks.splice(index,1);
+  else {
+    const next=index+(action==='block-up'?-1:1);
+    if (next<0 || next>=blocks.length) return;
+    [blocks[next],blocks[index]]=[blocks[index],blocks[next]];
+  }
+  const view=$('alternate-view');
+  const scroll=view.scrollTop;
+  commit(()=>applyScriptBlocks(entry.shot,blocks));
+  view.scrollTop=scroll;
+  if (action==='add-block') view.querySelectorAll(`[data-block-shot="${CSS.escape(id)}"] textarea, textarea[data-block-shot="${CSS.escape(id)}"]`).item((blocks.length-1))?.focus();
+}
+function coverSettings() {
+  const bible=project().bible || {};
+  openDialog('Story bible cover',selectField('Cover artwork','cover',bible.cover || '',[['','First shot backdrop'],...backgrounds.map(item=>[item.id,item.name])])+
+    selectField('Cover color','color',bible.color || '#26203d',[['#26203d','Indigo'],['#422639','Plum'],['#213844','Midnight blue'],['#204039','Pine'],['#503c23','Umber']]),
+  '<button class="primary" type="submit" data-submit="save-cover">Save cover</button>');
+}
+function portfolioSettings() {
+  openDialog('Export a storyboard portfolio',`${inputField('Portfolio name','title','Storyboard portfolio','text','required maxlength="120"')}
+    <div class="script-import-preview">${state.projects.map(board=>`<label><input type="checkbox" name="board" value="${esc(board.id)}"${board===project()?' checked':''}> ${esc(board.title)}</label>`).join('')}</div>
+    <p>The ZIP contains an index page and an interactive review book for each selected storyboard.</p>`,
+    '<button class="primary" type="submit" data-submit="download-portfolio">Download portfolio ZIP</button>');
+}
+async function downloadPortfolio(title,ids,button) {
+  const selected=state.projects.filter(board=>ids.has(board.id));
+  if (!selected.length) {toast('Choose at least one storyboard.');return;}
+  button.disabled=true;
+  try {saveFile(await makePortfolio(title,selected.map(clone)),`${fileSlug(title)}.zip`);toast('Portfolio downloaded');}
+  catch(error){toast(error.message || 'Could not export the portfolio.');}
+  finally {button.disabled=false;}
+}
+function reuseElements() {
+  reuseItems=state.projects.flatMap(board=>projectElements(board).map(element=>({...element,board:board.title}))).slice(0,250);
+  openDialog('Reuse artwork from a storyboard',`<div class="dialog-list">${reuseItems.map((entry,index)=>`<button type="button" class="dialog-item" data-action="insert-reusable" data-id="${index}">${icon(entry.kind==='background'?'landscape':layerIcons[entry.kind],18)}<span class="item-copy"><strong>${esc(entry.name)}</strong><small>${esc(entry.board)}</small></span>${icon('plus',14)}</button>`).join('') || '<p>Add art to a storyboard to reuse it here.</p>'}</div>`);
+}
+async function liveRoom() {
+  if (!globalThis.RTCPeerConnection) {toast('This browser does not support a direct live room.');return;}
+  if (!collaboration) {
+    const {mountCollaboration}=await import('./collaboration.js');
+    collaboration=mountCollaboration({getProject:project,toast,setReadOnly(value){roomReadOnly=value;workspace.classList.toggle('room-readonly',value);},
+      receiveProject(received,{first,sessionId,localProjectId}) {
+        const board=validateProject(received);
+        const previous=guestRooms.get(sessionId) || localProjectId;
+        let local=previous && state.projects.find(item=>item.id===previous);
+        if (!local && !first) {
+          return false;
+        } else if (!local) {
+          local={...board,id:uid()};
+          state.projects.push(local);guestRooms.set(sessionId,local.id);
+          selectProject(local.id);
+        }
+        const id=local.id;
+        Object.assign(local,board,{id});
+        if (state.active===id) {
+          state.undo=[];state.redo=[];
+          if (!locateShot(state.shotId)) state.shotId=current().shot.id;
+          if (!getLayer()) clearSelection();
+          render();
+        }
+        pendingSave({broadcast:false});
+        return true;
+      }});
+  }
+  if (dialog.open) dialog.close();
+  collaboration.open();
 }
 function actionRouter(action,id,button) {
   if (!project()) return;
+  if (roomReadOnly && !/^(?:mode|assets|inspect|asset-tab|favorite|favorite-filter|zoom-.+|guide|shot|layer-view|select-layer|help|review|live-room|export|present|play-.+|close|download-.+|cancel-video|screenplay-download)$/.test(action)) {toast('The other participant is editing. Use Live room to request control.');return;}
   const {scene,shot}=current();
   const sceneById=project().scenes.find(item=>item.id===id);
   const layer=getLayer();
   switch(action) {
     case 'tool': toolAction(id); break;
+    case 'favorite':
+      if (favorites.has(id)) favorites.delete(id);else favorites.add(id);
+      try {localStorage.setItem('panelcraft-favorites',JSON.stringify([...favorites]));} catch {}
+      renderAssetContent();break;
+    case 'favorite-filter':state.favoritesOnly=!state.favoritesOnly;renderShelf();break;
     case 'assets': state.shelf='assets'; renderShelf(); break;
     case 'inspect': state.shelf='inspector'; renderShelf(); if(innerWidth<=790) $('shelf').scrollIntoView({block:'nearest'}); break;
     case 'mode': state.mode=id; render(); break;
+    case 'review': openReviewOptions({project:clone(project()),toast}); break;
+    case 'live-room': void liveRoom().catch(()=>toast('The live room could not open. Reload to try again.')); break;
+    case 'ideas': draftDialog(); break;
+    case 'cover-settings': coverSettings(); break;
+    case 'portfolio': portfolioSettings(); break;
+    case 'script-details': scriptDetails(); break;
+    case 'script-formats': scriptFormats(); break;
+    case 'screenplay-download': void downloadScreenplay(id,button);break;
+    case 'font-upload': if ((project().fonts || []).length>=8) toast('This storyboard already has eight uploaded fonts.');else $('font-upload').click();break;
+    case 'mask-mode': if (layer?.type==='image' && !layer.locked) {state.tool=state.tool==='mask'?'select':'mask';render();}break;
+    case 'clear-mask': if (layer?.type==='image' && !layer.locked) commit(()=>{layer.erasures=[];});break;
+    case 'add-block': case 'block-up': case 'block-down': case 'remove-block': editBlock(action,id,Number(button.dataset.index));break;
+    case 'reuse-elements': reuseElements(); break;
+    case 'insert-reusable': {
+      const art=reuseItems[Number(id)];
+      if (!art) break;
+      dialog.close();state.mode='canvas';
+      if (art.kind==='background') {addAsset('background',art.asset);render();}
+      else addAsset(art.kind,art.asset,{name:art.name,options:clone(art.options || {})});
+      break;
+    }
+    case 'draft-board':
+      commit(()=>{draftScenes(project());});toast('Blank shots illustrated');break;
+    case 'script-draft-shot': {
+      const entry=locateShot(id);
+      if (entry) commit(()=>{const composition=planComposition(project(),entry.scene,entry.shot,entry.shotIndex);if (entry.shot.background==='blank') entry.shot.background=composition.background;if (!entry.shot.layers.length) entry.shot.layers=composition.layers;});
+      break;
+    }
+    case 'add-column':
+      if ((project().customColumns || []).length>=12) {toast('This board already has 12 custom properties.');break;}
+      openDialog('Add a shot property',inputField('Column name','title','','text','required maxlength="48"'),'<button class="primary" type="submit" data-submit="save-column">Add column</button>');break;
+    case 'clear-shot-filter': state.shotFilter='';renderAlternate();break;
     case 'asset-tab': setTool(id); break;
     case 'add-art': addAsset(state.assetKind,id); break;
     case 'apply-kit': applyKit(kits.find(item=>item.id===id)); break;
@@ -843,7 +1108,8 @@ function actionRouter(action,id,button) {
       dialog.close(); break;
     case 'background-color': backgroundColor(id); break;
     case 'clear-background': backgroundColor(shot.color); break;
-    case 'select-layer': state.layerId=id; render(); break;
+    case 'select-layer': selectLayer(layerById(id)); break;
+    case 'group-layers':case 'ungroup-layers':case 'align-left':case 'align-center':case 'align-middle':arrangeSelection(action);break;
     case 'hide-layer': case 'lock-layer': {
       const other=layerById(id),key=action==='hide-layer'?'hidden':'locked';
       if (other) commit(()=>{ other[key]=!other[key]; });
@@ -890,15 +1156,33 @@ function actionRouter(action,id,button) {
 function submitDialog(event) {
   event.preventDefault();
   const action=event.submitter?.dataset.submit;
-  if (!action) return;
+  if (!action || roomReadOnly) return;
   const data=formData();
   const title=String(data.get('title') || '').trim().slice(0,120);
-  if (action==='apply-script') { addScript(String(data.get('script') || '')); return; }
+  if (action==='apply-script') {
+    const source=String(data.get('script') || '').trim();
+    if (!source) {toast('Enter or open a script to import.');return;}
+    reviewScript(parseFountain(source));return;
+  }
+  if (action==='draft-idea') {void buildDraft(data,event.submitter).catch(()=>toast('The draft could not be created.'));return;}
+  if (action==='download-portfolio') {void downloadPortfolio(title || 'Storyboard portfolio',new Set(data.getAll('board')),event.submitter);return;}
+  if (action==='confirm-script') {
+    if (!pendingScript) return;
+    const checked=new Set(data.getAll('scene'));
+    if (!checked.size) {toast('Select at least one scene.');return;}
+    const board=pendingScript;
+    board.scenes=board.scenes.filter(scene=>checked.has(scene.id));
+    board.title=title || board.title;
+    if (data.has('illustrate')) draftScenes(board);
+    try {state.projects.push(validateProject(board));} catch(error) {toast(error.message);return;}
+    selectProject(state.projects.at(-1).id);pendingSave();pendingScript=null;dialog.close();toast('Script imported as a storyboard');return;
+  }
   if (['create-project','update-project'].includes(action)) {
     const [width,height]=String(data.get('format')).split('×').map(Number);
+    const look=String(data.get('look'));
     if (action==='create-project') {
       const board=newProject(title || 'Untitled storyboard');
-      Object.assign(board,{width,height});state.projects.push(board);selectProject(board.id);pendingSave();
+      Object.assign(board,{width,height,look});state.projects.push(board);selectProject(board.id);pendingSave();
     } else {
       commit(()=>{
         const board=project(),scaleX=width/board.width,scaleY=height/board.height;
@@ -907,14 +1191,19 @@ function submitDialog(event) {
           layer.height=round(layer.height*scaleY);layer.width=round(layer.width*scaleX);
           if (layer.fontSize) layer.fontSize=round(layer.fontSize*Math.min(scaleX,scaleY));
         }
-        Object.assign(board,{title:title || 'Untitled storyboard',width,height});
+        Object.assign(board,{title:title || 'Untitled storyboard',width,height,look});
       });
     }
   } else if (action==='update-shot') {
     commit(()=>{
       const shot=current().shot;
+      const notes=data.get('notes').slice(0,6000),dialogue=data.get('dialogue').slice(0,6000);
+      if (notes!==shot.notes || dialogue!==shot.dialogue) {
+        const preserved=blocksFor(shot).filter(block=>['caption','note','transition','lyrics'].includes(block.type));
+        shot.blocks=[...blocksFor({notes,dialogue}),...preserved];
+      }
       Object.assign(shot,{title:title || 'Untitled shot',camera:data.get('camera'),angle:data.get('angle'),location:data.get('location').slice(0,120),
-        duration:bounded(data.get('duration'),.5,120,3),notes:data.get('notes').slice(0,6000),dialogue:data.get('dialogue').slice(0,6000)});
+        duration:bounded(data.get('duration'),.5,120,3),notes,dialogue});
     });
   } else if (action==='update-scene') {
     const scene=project().scenes.find(item=>item.id===event.submitter.dataset.id);
@@ -925,16 +1214,25 @@ function submitDialog(event) {
       commit(()=>{(project().cast ||= []).unshift({id:uid(),name:title || layer.name,asset:layer.asset,options:clone(layer.options || {})});});
       toast('Character saved to the Cast library');
     }
+  } else if (action==='save-column' && title) {
+    commit(()=>{(project().customColumns ||= []).push({id:uid(),name:title});});
+  } else if (action==='save-cover') {
+    commit(()=>{Object.assign(project().bible ||= {},{cover:data.get('cover'),color:data.get('color')});});
+  } else if (action==='save-script-details') {
+    commit(()=>{project().scriptMeta=Object.fromEntries(['author','credit','draft','contact'].map(key=>[key,String(data.get(key)||'')]));});
   }
   dialog.close();
 }
 
 $('projects-button').addEventListener('click',projectList);
-$('project-name').addEventListener('click',()=>projectSettings());
+$('project-name').addEventListener('click',()=>{if(!roomReadOnly && project()) projectSettings();});
 document.querySelectorAll('[data-icon]').forEach(element=>{element.innerHTML=icon(element.dataset.icon,17);});
 document.addEventListener('click',(event)=>{
   const button=event.target.closest('button[data-action]');
-  if (button && !button.disabled) actionRouter(button.dataset.action,button.dataset.id,button);
+  if (button && !button.disabled) {
+    if (button.dataset.action==='select-layer' && event.shiftKey && project()) selectLayer(layerById(button.dataset.id),true);
+    else actionRouter(button.dataset.action,button.dataset.id,button);
+  }
 });
 dialog.addEventListener('submit',submitDialog);
 dialog.addEventListener('close',()=>{clearPlayback();videoExport?.abort();});
@@ -955,12 +1253,30 @@ workspace.addEventListener('input',(event)=>{
 });
 workspace.addEventListener('change',(event)=>{
   const field=event.target;
+  if (roomReadOnly && field.id!=='asset-category') {render();return;}
   if (field.id==='asset-category') {
     state.category=field.value; renderAssetContent(); $('shelf-content').scrollTop=0;
   } else if (field.matches('[data-layer-edit]')) {
     changeLayer(field.dataset.layerEdit,field.value);
   } else if (field.matches('[data-canvas-color]')) {
     backgroundColor(field.value);
+  } else if (field.matches('[data-shot-look]')) {
+    commit(()=>{current().shot.look=field.value;});
+  } else if (field.matches('[data-block-key]')) {
+    const entry=locateShot(field.dataset.blockShot);
+    if (!entry) return;
+    const blocks=clone(blocksFor(entry.shot));
+    const item=blocks[Number(field.dataset.blockIndex)];
+    if (!item) return;
+    item[field.dataset.blockKey]=field.value.slice(0,8000);
+    if (field.dataset.blockKey==='type') commit(()=>applyScriptBlocks(entry.shot,blocks));
+    else {remember();applyScriptBlocks(entry.shot,blocks);pendingSave();document.querySelector('.rail-bottom [data-action="undo"]').disabled=false;}
+  } else if (field.id==='bible-synopsis' || field.matches('[data-bible-element]')) {
+    remember();
+    const bible=project().bible ||= {};
+    if (field.id==='bible-synopsis') bible.synopsis=field.value.slice(0,5000);
+    else (bible.notes ||= {})[field.dataset.bibleElement]=field.value.slice(0,1200);
+    pendingSave();document.querySelector('.rail-bottom [data-action="undo"]').disabled=false;
   } else if (field.matches('[data-pen]')) {
     if (field.name==='penColor') state.pen=field.value;
     else { state.penSize=bounded(field.value,1,50,5);field.value=state.penSize; }
@@ -968,6 +1284,10 @@ workspace.addEventListener('change',(event)=>{
     const entry=locateShot(field.dataset.editShot);
     if (!entry) return;
     const {shot}=entry, key=field.dataset.field;
+    if (key==='property') {
+      remember();(shot.properties ||= {})[field.dataset.column]=field.value.slice(0,400);pendingSave();
+      document.querySelector('.rail-bottom [data-action="undo"]').disabled=false;return;
+    }
     const value=key==='duration'?bounded(field.value,.5,120,shot.duration):key==='title'?field.value.trim().slice(0,120)||'Untitled shot':field.value.slice(0,key==='location'?120:6000);
     if (value!==shot[key]) {
       remember();shot[key]=value;pendingSave();
@@ -975,6 +1295,11 @@ workspace.addEventListener('change',(event)=>{
       document.querySelector('.rail-bottom [data-action="redo"]').disabled=true;
     }
     field.value=value;
+  }
+});
+workspace.addEventListener('submit',(event)=>{
+  if (event.target.id==='shot-search') {
+    event.preventDefault();state.shotFilter=String(new FormData(event.target).get('query') || '').trim().slice(0,180);renderAlternate();
   }
 });
 for (const [type,handler] of [['pointerdown',beginPointer],['pointermove',movePointer],['pointerup',finishPointer],['pointercancel',(event)=>finishPointer(event,true)]]) {
@@ -990,13 +1315,19 @@ document.addEventListener('keydown',(event)=>{
   if (!project() || dialog.open || event.target.matches('input,textarea,select,[contenteditable]')) return;
   const key=event.key.toLowerCase();
   const command=event.metaKey || event.ctrlKey;
+  if (command && key==='c' && state.mode==='canvas' && !window.getSelection()?.toString() && chosenLayers().length) {
+    event.preventDefault();state.clipboard=clone(chosenLayers());toast('Layers copied in Panelcraft');return;
+  }
+  if (command && key==='v' && !roomReadOnly && state.mode==='canvas' && state.clipboard.length) {
+    event.preventDefault();pasteLayers(state.clipboard);return;
+  }
   if (command && key==='z') { event.preventDefault(); history(event.shiftKey?'redo':'undo'); return; }
   if (command && key==='y') { event.preventDefault(); history('redo'); return; }
   if (command && key==='d' && state.mode==='canvas' && getLayer()) { event.preventDefault();cloneLayer();return; }
   if (command || event.altKey || event.repeat && !key.startsWith('arrow')) return;
-  if (event.key==='Escape' && state.layerId) { state.layerId='';render();return; }
+  if (event.key==='Escape' && state.layerId) { clearSelection();render();return; }
   const tool=rails.find(row=>row && row[3].toLowerCase()===key);
-  if (tool) { toolAction(tool[0]); return; }
+  if (tool) { if (!roomReadOnly || ['select','background','character','prop'].includes(tool[0])) toolAction(tool[0]); return; }
   const layer=getLayer();
   if (!layer || layer.locked || state.mode!=='canvas') return;
   if (['delete','backspace'].includes(key)) {event.preventDefault();deleteLayer();return;}
@@ -1005,10 +1336,11 @@ document.addEventListener('keydown',(event)=>{
   if (nudges[key]) {
     event.preventDefault();
     const [dx,dy]=nudges[key];
-    commit(()=>{layer.x+=dx; layer.y+=dy;});
+    commit(()=>{for(const item of chosenLayers().filter(item=>!item.locked)) {item.x+=dx;item.y+=dy;}});
   }
 });
 workspace.addEventListener('dragstart',(event)=>{
+  if (roomReadOnly) {event.preventDefault();return;}
   const card=event.target.closest('.shot-card');
   if (!card) return;
   dragShot=card.dataset.id;event.dataTransfer.setData('text/plain',dragShot);event.dataTransfer.effectAllowed='move';
@@ -1058,9 +1390,26 @@ $('import-board').addEventListener('change',async(event)=>{
 $('import-script').addEventListener('change',async(event)=>{
   const file=event.target.files[0];event.target.value='';
   if (!file) return;
-  if (file.size>300000) {toast('Choose a script smaller than 300 KB.');return;}
-  try { dialog.querySelector('textarea[name="script"]').value=await file.text(); }
-  catch { toast('The script file could not be opened.'); }
+  try {reviewScript(await importScreenplay(file));}
+  catch (error) {toast(error.message || 'The script file could not be opened.');}
+});
+$('font-upload').addEventListener('change',async(event)=>{
+  const input=event.target, file=input.files[0];input.value='';
+  if (!file) return;
+  const assetId=state.layerId,boardId=state.active;
+  try {
+    const font=await readFont(file,uid());
+    if (state.active!==boardId || roomReadOnly) return;
+    installFonts([font]);
+    commit(()=>{
+      (project().fonts ||= []).push(font);
+      const layer=layerById(assetId);
+      if (layer && ['text','bubble'].includes(layer.type)) layer.font=font.id;
+    });
+    await document.fonts.ready;
+    if (state.active===boardId) render();
+    toast('Font added to the storyboard');
+  } catch(error) {toast(error.message || 'The font could not be opened.');}
 });
 $('upload').addEventListener('change',async(event)=>{
   const file=event.target.files[0];event.target.value='';
@@ -1087,6 +1436,8 @@ $('upload').addEventListener('change',async(event)=>{
 });
 
 async function init() {
+  if (location.hash.startsWith('#review=') && await renderSharedReview({toast})) return;
+  if ('serviceWorker' in navigator && location.protocol==='https:') void navigator.serviceWorker.register('./offline.js').catch(()=>{});
   try { state.projects=await loadProjects(); }
   catch { state.projects=[demoProject()]; toast('Local storage is unavailable. Export a backup before closing.'); }
   if (!Array.isArray(state.projects) || !state.projects.length) state.projects=[demoProject()];

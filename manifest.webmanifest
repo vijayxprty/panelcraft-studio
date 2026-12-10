@@ -1,0 +1,12 @@
+{
+  "name": "Panelcraft Studio",
+  "short_name": "Panelcraft",
+  "description": "Storyboard, script and animatic editor",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f3fb",
+  "theme_color": "#26203d",
+  "icons": [{"src":"./mark.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]
+}

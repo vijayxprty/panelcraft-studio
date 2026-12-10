@@ -7,6 +7,12 @@ const deepInk = '#171724';
 
 export const poses = ['standing', 'walking', 'waving', 'sitting', 'running', 'pointing', 'thinking'];
 export const expressions = ['neutral', 'happy', 'sad', 'angry', 'surprised'];
+export const tops = ['default', 'jacket', 'coat', 'cardigan', 'tee', 'hoodie', 'tunic', 'track', 'uniform', 'apron', 'overalls', 'space', 'cloak'];
+export const headAngles = ['default', 'left', 'right', 'up', 'down'];
+export const bodyAngles = ['default', 'left', 'right', 'back'];
+export const gestures = ['default', 'relaxed', 'waving', 'pointing', 'thinking', 'crossed', 'hands-on-hips'];
+export const stances = ['default', 'standing', 'walking', 'running', 'sitting', 'wide', 'kneeling'];
+export const accessoryStates = ['default', 'on', 'off'];
 
 const wardrobe = [
   ['mara', 'Mara', 'Everyday', 'detective lead traveler woman jacket', 'medium', '#c68566', '#e6ab50', '#312537', '#38364e', 'waves', 'jacket', 'satchel'],
@@ -104,7 +110,31 @@ const positions = {
   }
 };
 
-const hairStyles = {
+const gestureArms = {
+  relaxed: positions.standing.arms,
+  waving: positions.waving.arms,
+  pointing: positions.pointing.arms,
+  thinking: positions.thinking.arms,
+  crossed: [[[-25, 107], [-35, 144], [14, 131]], [[25, 107], [34, 143], [-13, 136]]],
+  'hands-on-hips': [[[-25, 107], [-46, 135], [-27, 153]], [[25, 107], [49, 133], [28, 153]]]
+};
+
+const stancePositions = {
+  standing: positions.standing,
+  walking: positions.walking,
+  running: positions.running,
+  sitting: positions.sitting,
+  wide: {
+    legs: [[[-14, 180], [-27, 250], [-40, 309]], [[14, 180], [29, 250], [42, 309]]],
+    tilt: 0, lift: 0
+  },
+  kneeling: {
+    legs: [[[-14, 180], [-26, 246], [-57, 249]], [[14, 180], [51, 206], [61, 254]]],
+    tilt: 5, lift: 55
+  }
+};
+
+const hairArtwork = {
   waves: [
     'M-29 75Q-36 61-29 46Q-26 25-7 21Q12 16 25 28Q31 34 28 52Q28 65 36 81Q27 92 13 94L-1 86Q-23 95-31 84Z',
     'M-28 61Q-34 39-18 26Q-10 19 6 21Q26 19 30 39Q18 43 12 33Q4 49-20 51L-17 76Q-25 72-28 61Z',
@@ -177,12 +207,14 @@ const hairStyles = {
   ]
 };
 
-function face(skin, hair, style, expression, accessory, neck, framedAsElder) {
+export const hairStyles = ['default', ...Object.keys(hairArtwork)];
+
+function face(skin, hair, style, expression, accessory, neck, elder, addGlasses, addBeard) {
   const shadow = tone(skin, -0.22);
   const litSkin = tone(skin, 0.33);
-  const [back, front, texture] = hairStyles[style];
+  const [back, front, texture] = hairArtwork[style];
   const lip = tone(skin, -0.49);
-  const ageLines = framedAsElder
+  const ageLines = elder
     ? line('M-19 58l-2 1m2 3l-3 2m40-7l2 2m-2 1l2 2M-10 66q2 5 6 7m20-7l-2 4m-21 3q2 3 6 4', shadow, 1)
     : '';
   const eyebrows = {
@@ -213,15 +245,15 @@ function face(skin, hair, style, expression, accessory, neck, framedAsElder) {
     path('M17 59Q20 55 23 59Q21 64 17 64ZM-15 60q4-2 7 1q-2 5-6 4Z', '#c95b67', 'none', 0, 'opacity=".25"') +
     line(eyebrows[0], hair, 1.75) + line(eyebrows[1], hair, 1.75) + eyes +
     line('M2 52l-1 8q-1 3 5 2', shadow, 1.5) + line('M-28 56q1-2 4 0', shadow, 1.3) + ageLines +
-    (accessory === 'beard' ? path('M-21 62Q-16 65-12 65Q-8 68-2 66Q7 65 15 65L23 61Q22 72 13 78Q1 86-11 77Q-17 73-21 62Z', hair, ink, 1.3)
+    (addBeard ? path('M-21 62Q-16 65-12 65Q-8 68-2 66Q7 65 15 65L23 61Q22 72 13 78Q1 86-11 77Q-17 73-21 62Z', hair, ink, 1.3)
       + line('M-14 69Q-9 74-5 75M-6 68l4 6M16 68q-2 4-5 5', tone(hair, 0.23), 1) : '') +
     mouths + path(front, hair, ink, 1.9) +
     line(texture, tone(hair, 0.24), 1.25) +
     line('M-25 43Q-25 33-16 27', '#f7ca9b', 1.2, 'opacity=".52"') +
-    faceAccessory(accessory, hair);
+    faceAccessory(accessory) + (addGlasses ? faceAccessory('glasses') : '');
 }
 
-function faceAccessory(accessory, hair) {
+function faceAccessory(accessory) {
   const brass = '#dcbc78';
   switch (accessory) {
     case 'glasses':
@@ -271,6 +303,41 @@ function faceAccessory(accessory, hair) {
   }
 }
 
+function rearHead(skin, hair, style, accessory, neck) {
+  const [back, , texture] = hairArtwork[style];
+  const exposed = ['bald', 'shaved', 'short', 'side', 'top'].includes(style);
+  const hairline = style === 'bald' ? skin : hair;
+  const helmet = accessory === 'helmet';
+  return path(`M-11 70L-12 ${93 + neck}Q0 ${100 + neck} 14 ${92 + neck}L12 70Z`, skin) +
+    path('M-25 53Q-33 52-29 62Q-26 67-22 62H22Q29 66 32 59Q34 53 26 52Z', skin, ink, 1.7) +
+    path(back, hair) +
+    (exposed ? path('M-26 54Q-27 28-5 24Q24 20 27 49L26 59Q23 72 11 76Q-2 81-14 73Q-22 69-26 54Z', hairline, ink, 2) +
+      line('M-18 43q5-9 17-12m-19 18q3-5 6-7', tone(hairline, 0.24), 1.4) : line(texture, tone(hair, 0.2), 1.35)) +
+    (helmet ? oval(0, 54, 39, 39, '#c6bac1', ink, 2.6) + line('M-31 53q4-37 36-35', '#eadbd4', 1.7) : faceAccessory(accessory));
+}
+
+function profileHead(skin, hair, style, expression, accessory, neck, glasses, beard) {
+  const [back, front, texture] = hairArtwork[style];
+  const shadow = tone(skin, -0.24);
+  const brow = { neutral: 'M7 48q6-2 11-1', happy: 'M7 47q6-3 11-2', sad: 'M7 47q6 2 11 1',
+    angry: 'M7 45l11 5', surprised: 'M7 43q6-4 11-2' }[expression];
+  const mouth = { neutral: 'M15 68l9-1', happy: 'M15 66q4 5 9 0', sad: 'M15 70q4-4 9-2',
+    angry: 'M15 69l9-3', surprised: 'M18 66q6 0 5 5q-3 3-5-5Z' }[expression];
+  const eye = expression === 'happy' ? line('M7 55q5-4 10-1', ink, 1.7)
+    : oval(14, 54, 2.2, expression === 'surprised' ? 3.4 : 2.25, ink) + oval(14.5, 53, 0.55, 0.6, '#f6dfd1');
+  const cheek = path('M-8 59q6-4 11 4q-4 6-10 1Z', '#c95b67', 'none', 0, 'opacity=".22"');
+  const facialHair = beard ? path('M-9 64q9 7 20 2l14 1q2 9-11 15q-13 5-22-3Z', hair, ink, 1.4) : '';
+  const frame = glasses ? path('M4 52q7-4 20-2l1 5q-7 8-19 5Z', '#e9dce2', '#57404e', 1.75, 'fill-opacity=".27"') +
+    line('M4 52l-18 4m39-3l3 1', '#57404e', 1.6) : '';
+  return path(back, tone(hair, -0.13)) +
+    path(`M-10 72L-12 ${92 + neck}Q0 ${103 + neck} 13 ${92 + neck}L11 72Z`, skin) +
+    path('M-17 43Q-17 28 6 28Q27 31 26 48L26 52L34 61Q34 64 27 65L25 73Q20 81 10 81Q-4 79-11 67Q-20 70-24 60Q-25 52-17 52Z', skin) +
+    path('M-22 55q-5 7 3 11l8-1q8 12 18 13l14 0q-8 8-21 1q-8-4-13-12q-8 3-11-6Z', shadow, 'none') +
+    cheek + line(brow, hair, 1.7) + eye + line('M-22 58q3-3 6 1m44 4h2', shadow, 1.55) +
+    facialHair + line(mouth, tone(skin, -0.45), 1.75) + path(front, hair, ink, 1.9) +
+    line(texture, tone(hair, 0.24), 1.25) + faceAccessory(accessory) + frame;
+}
+
 function leg(joints, color, shadow, scale, back) {
   const [[x, y], [kneeX, kneeY], [footX, footY]] = joints;
   const width = 13 * scale;
@@ -282,11 +349,14 @@ function leg(joints, color, shadow, scale, back) {
     line(`M${kneeX - width * 0.67} ${kneeY - 3}l${width * 0.61} -3M${footX - width * 0.53} ${footY - 5}l${width * 1.06} 1`, tone(color, 0.23), 1.3);
 }
 
-function shoe([x, y], outfit, angle, back, style) {
+function shoe([x, y], outfit, angle, back, style, rear) {
   const track = style === 'track' || style === 'space' || style === 'hoodie';
   const leather = track ? tone(outfit, 0.29) : tone(outfit, -0.42);
   const sole = track ? '#e4ceaf' : '#665060';
-  return group(`translate(${x} ${y}) rotate(${angle}) scale(${back ? 0.92 : 1} 1)`,
+  const heel = path('M-8-3Q-2 1 6-3L10 5L9 13Q0 16-11 12L-12 7Z', leather) +
+    path('M-11 10Q-2 13 9 10L9 15Q-2 18-11 14Z', sole, ink, 1.4) +
+    line('M-6 3q4 2 9 0', tone(leather, 0.3), 1.1);
+  return group(`translate(${x} ${y}) rotate(${angle}) scale(${back ? 0.92 : 1} 1)`, rear ? heel :
     path('M-8-3Q-2 1 5-3L10 1L16 4Q25 4 27 10L25 14L-11 14Q-13 7-8-3Z', leather) +
     path('M-11 10Q4 12 26 10L25 15H-11Z', sole, ink, 1.4) +
     line('M7 2l-2 3M12 4L9 7M19 7l4 1', tone(leather, 0.34), 1.1));
@@ -382,6 +452,26 @@ function torso(color, pants, style, accessory) {
     details + bodyAccessory(accessory);
 }
 
+function rearTorso(color, style, accessory) {
+  const long = ['cloak', 'tunic', 'coat'].includes(style);
+  const bottom = style === 'cloak' ? 228 : long ? 207 : 181;
+  const hem = long ? 39 : 28;
+  const highlight = tone(color, 0.29);
+  const shade = tone(color, -0.25);
+  const cut = `M-29 104Q-22 93-11 90L10 90Q28 94 31 103L27 145L${hem} ${bottom}Q0 ${bottom + 6}-${hem} ${bottom}L-25 146Z`;
+  const collar = path('M-15 92Q0 100 15 92L20 100Q0 111-19 101Z', shade, ink, 1.55);
+  const seam = line(`M0 112v${bottom - 120}m-14 7h28`, shade, 1.5);
+  const yoke = line('M-24 110q23 11 49 0M-26 114l4 26', highlight, 1.8);
+  const bag = accessory === 'backpack'
+    ? path('M-23 115q7-9 24-9q19 0 25 12l5 38q0 16-18 17h-28q-18-2-17-17Z', '#9e6a73') +
+      path('M-18 145q16-8 33-4l4 20q-19 9-41 0Z', '#ba8585', ink, 1.55) +
+      line('M-17 122q13-11 36-1m-31 29q15-4 27 0', '#d8ac94', 1.3)
+    : '';
+  const strap = accessory === 'satchel' ? path('M19 96Q0 130-28 165l3 7q35-41 49-72Z', '#634456', ink, 1.5) +
+    path('M-43 161q19-9 35-3l4 28q-19 11-39 3Z', '#8d6163') : '';
+  return path(cut, color) + collar + yoke + seam + strap + bag;
+}
+
 function bodyAccessory(accessory) {
   switch (accessory) {
     case 'satchel':
@@ -402,40 +492,74 @@ function bodyAccessory(accessory) {
 }
 
 function humanArt(profile, options) {
-  const [id, , , , stature, naturalSkin, naturalOutfit, naturalHair, pants, hairStyle, style, accessory] = profile;
+  const [id, , , , stature, naturalSkin, naturalOutfit, naturalHair, pants, naturalHairStyle, naturalTop, accessory] = profile;
   const outfit = swatch(options.outfit, naturalOutfit);
   const hair = swatch(options.hair, naturalHair);
   const skin = swatch(options.skin, naturalSkin);
   const pose = poses.includes(options.pose) ? options.pose : 'standing';
   const expression = expressions.includes(options.expression) ? options.expression : 'neutral';
-  const { legs, arms, head: [headX, headY, headRotation], tilt, lift } = positions[pose];
+  const style = tops.includes(options.top) && options.top !== 'default' ? options.top : naturalTop;
+  const hairStyle = Object.hasOwn(hairArtwork, options.hairStyle) ? options.hairStyle : naturalHairStyle;
+  const naturalPose = positions[pose];
+  const customStance = Object.hasOwn(stancePositions, options.stance) ? options.stance : null;
+  const stance = customStance ?? pose;
+  const { legs, tilt, lift } = customStance ? stancePositions[customStance] : naturalPose;
+  const customGesture = Object.hasOwn(gestureArms, options.gesture) ? options.gesture : null;
+  const gesture = customGesture ?? pose;
+  const arms = customGesture ? gestureArms[customGesture] : naturalPose.arms;
+  const { head: [headX, headY, headRotation] } = naturalPose;
+  const bodyAngle = bodyAngles.includes(options.bodyAngle) ? options.bodyAngle : 'default';
+  const headAngle = headAngles.includes(options.headAngle) ? options.headAngle : 'default';
+  const rear = bodyAngle === 'back';
+  const bodyMirrored = bodyAngle === 'left';
+  const sideOn = ['left', 'right'].includes(bodyAngle);
+  const headSideways = ['left', 'right'].includes(headAngle);
+  const headMirrored = headSideways && (headAngle === 'left') !== bodyMirrored;
+  const headPitch = { default: [0, 1], left: [0, 1], right: [0, 1], up: [-13, 1.04], down: [12, 0.9] }[headAngle];
+  const addGlasses = options.glasses === 'on' || (options.glasses !== 'off' && accessory === 'glasses');
+  const addBeard = options.beard === 'on' || (options.beard !== 'off' && accessory === 'beard');
+  const headAccessory = ['glasses', 'beard'].includes(accessory) ? 'none' : accessory;
   const { scaleX, scaleY, neck } = measures[stature];
-  const grounding = pose === 'sitting' ? 5 : pose === 'running' ? -6 : 0;
-  const frontShoe = pose === 'running' ? 12 : pose === 'walking' ? -9 : 0;
-  const backShoe = pose === 'walking' ? 14 : pose === 'running' ? -22 : 0;
+  const grounding = stance === 'sitting' ? 5 : stance === 'running' ? -6 : 0;
+  const frontShoe = stance === 'running' ? 12 : stance === 'walking' ? -9 : 0;
+  const backShoe = stance === 'walking' ? 14 : stance === 'running' ? -22 : stance === 'kneeling' ? -161 : 0;
   const limbScale = stature === 'child' ? 0.86 : 1;
-  const horizontalScale = scaleX * (pose === 'pointing' ? 0.84 : pose === 'running' ? 0.91 : 1);
-  const horizontalOrigin = pose === 'pointing' ? 101 : 110;
-  const tallHeadpiece = ['wizardhat', 'chefhat', 'beanie'].includes(accessory);
+  const armsOut = gesture === 'pointing' || gesture === 'running';
+  const bothArmsInFront = ['crossed', 'hands-on-hips'].includes(gesture) && !rear;
+  const direction = bodyMirrored ? -1 : 1;
+  const baseWidth = gesture === 'pointing' ? 0.84 : armsOut ? 0.91 : 1;
+  const horizontalScale = scaleX * baseWidth * (sideOn ? 0.73 : 1) * direction;
+  const horizontalOrigin = gesture === 'pointing' ? 110 - direction * 9 : 110;
+  const tallHeadpiece = ['wizardhat', 'chefhat', 'beanie'].includes(accessory) || headAngle === 'up';
   const verticalScale = scaleY * (tallHeadpiece ? 0.95 : 1);
-  const framedAsElder = ['theo', 'aiko', 'evelyn', 'sol'].includes(id);
+  const elder = ['theo', 'aiko', 'evelyn', 'sol'].includes(id);
   const shirt = tone(outfit, -0.14);
   const shadowPants = tone(pants, -0.19);
-  const bag = accessory === 'backpack'
+  const bag = accessory === 'backpack' && !rear
     ? path('M-38 153Q-47 121-35 110Q-23 102-17 120L-20 155Z', '#966b70') +
       line('M-41 130q12-5 18 2', '#c38e86', 1.6)
     : '';
-  const shadow = oval(113, 325 + grounding, pose === 'walking' ? 55 : 47, 5.5, '#241930', 'none', 0, 'opacity=".23"');
+  const shadow = oval(113, 325 + grounding, stance === 'walking' ? 55 : 47, 5.5, '#241930', 'none', 0, 'opacity=".23"');
   const legArt =
     leg(legs[0], shadowPants, tone(shadowPants, -0.24), limbScale, true) +
-    shoe(legs[0][2], pants, backShoe, true, style) +
+    shoe(legs[0][2], pants, backShoe, true, style, rear) +
     leg(legs[1], pants, shadowPants, limbScale, false) +
-    shoe(legs[1][2], pants, frontShoe, false, style);
+    shoe(legs[1][2], pants, frontShoe, false, style, rear);
+  let headArt;
+  if (rear && !headSideways) {
+    headArt = rearHead(skin, hair, hairStyle, headAccessory, neck);
+  } else if (headSideways || sideOn) {
+    headArt = profileHead(skin, hair, hairStyle, expression, headAccessory, neck, addGlasses, addBeard);
+  } else {
+    headArt = face(skin, hair, hairStyle, expression, headAccessory, neck, elder, addGlasses, addBeard);
+  }
+  const armBehind = sleeve(arms[0], shirt, tone(skin, -0.11), style, true);
+  const chest = rear ? rearTorso(outfit, style, accessory) : torso(outfit, pants, style, accessory);
+  const headWidth = (headSideways ? 0.8 : 1) * (headMirrored ? -1 : 1);
+  const headTurn = `translate(${headX} ${headY}) rotate(${headRotation + headPitch[0]} 0 72) translate(0 84) scale(${headWidth} ${headPitch[1]}) translate(0 -84)`;
   const upperArt =
-    bag + sleeve(arms[0], shirt, tone(skin, -0.11), style, true) +
-    torso(outfit, pants, style, accessory) +
-    group(`translate(${headX} ${headY}) rotate(${headRotation} 0 72)`, face(skin, hair, hairStyle, expression, accessory, neck, framedAsElder)) +
-    sleeve(arms[1], outfit, skin, style, false, pose);
+    bag + (bothArmsInFront ? chest + armBehind : armBehind + chest) +
+    group(headTurn, headArt) + sleeve(arms[1], outfit, skin, style, false, gesture);
   return shadow + group(`translate(${horizontalOrigin} ${323 - 323 * verticalScale + lift}) scale(${horizontalScale} ${verticalScale})`,
     legArt + group(`rotate(${tilt} 0 178)`, upperArt));
 }
@@ -527,7 +651,7 @@ export function characterArt(id, options = {}) {
 export const characters = [...wardrobe, ...animals].map((profile) => {
   const [id, name, category, tags, stature, skin, outfit, hair] = profile;
   const colors = skin ? { skin, outfit, hair } : { outfit: stature };
-  return { id, name, category, tags, colors, art: characterArt(id) };
+  return { id, name, category, tags, colors, kind: skin ? 'human' : 'creature', art: characterArt(id) };
 });
 
 const clay = '#ca7866';
@@ -921,8 +1045,145 @@ const outdoorProps = [
     line('M57 76q17-8 27-3m15 15q17-10 33-7M89 105l-1 32', '#52766e', 1.7), 150, 30)
 ];
 
+const productionProps = [
+  asset('cinema-camera', 'Cinema camera', 'Production', 'cinematography camera film lens rig filming set',
+    path('M64 72V54q0-5 7-5h37q5 0 5 6v17h-8V57H73v15Z', slate) +
+    path('M74 55L60 43H37l-6 7l4 15h19l13-7Z', blue) +
+    rect(47, 69, 76, 61, slate, 6) + rect(51, 75, 64, 47, blue, 3) +
+    path('M117 84h13l10-9h16v48h-15l-12-9h-12Z', '#67647c') +
+    path('M148 74l19 3v44l-19 3Z', slate) + oval(166, 99, 8, 24, plum, ink, 2.5) +
+    oval(167, 99, 5, 17, paleBlue, gold, 1.65) +
+    rect(59, 84, 36, 22, warmInk, 3, ink, 1.4) +
+    line('M65 95h5l3-6l5 11l5-7h6m12-9h7m-7 7h7m-7 7h7M58 113h49', paleBlue, 1.6) +
+    rect(58, 130, 65, 8, plum, 3) + rect(78, 140, 31, 7, slate, 2)),
+  asset('clapperboard', 'Clapperboard', 'Production', 'slate take scene film clap cinema directing',
+    group('rotate(-6 90 90)',
+      rect(38, 61, 108, 80, slate, 4) +
+      path('M39 57l103-36l6 19L43 73Z', paper) +
+      path('M47 54l10-4l13 17l-10 4Zm25-8l10-4l13 16l-10 4Zm25-9l10-4l13 18l-11 3Zm25-9l10-3l14 15l-11 4Z', slate, 'none') +
+      rect(39, 61, 106, 12, paper, 1, ink, 1.3) +
+      path('M47 62h10l9 10H55Zm25 0h10l9 10H81Zm26 0h10l9 10h-10Zm25 0h10l9 10h-10Z', slate, 'none') +
+      line('M49 89h83m-83 15h83m-83 15h83M78 89v15m28-15v15', paleBlue, 1.45) +
+      oval(45, 62, 3.6, 3.6, brass, ink, 1.45)), 149, 48),
+  asset('boom-mic', 'Boom microphone', 'Production', 'sound recording set microphone pole audio',
+    path('M42 145l-6-6l89-96l6 6Z', slate) +
+    path('M109 62l16-21l18-7l5 6l-16 11l-15 17Z', brass) +
+    path('M126 31l28-11q12-3 16 7q3 8-6 14l-28 10q-13 3-16-7q-3-10 6-13Z', plum) +
+    line('M130 33l26-10m-23 15l30-11m-28 16l27-10m-112 97l9 7m-16 0l8 7', paper, 1.5), 150, 44),
+  asset('director-chair', 'Director’s chair', 'Production', 'set furniture canvas chair producer',
+    path('M49 88L66 51h8L58 91m64-1l-16-39h8l17 38M58 94l11 18l49 35h9l-30-30l25-22m-12 0l-13 16l-40 36H46l26-25l-21-28', brass) +
+    path('M62 49q26 4 54 0l-4 31q-25 1-47-2Z', maroon) +
+    path('M52 92q34 5 78 0l-6 15H57Z', slate) +
+    line('M66 57q25 4 46 0m-43 15h37m-47 26h62', paper, 1.5) +
+    oval(88, 124, 3, 3, gold, ink, 1.15)),
+  asset('film-reel', 'Film reel', 'Production', 'celluloid film cinema movie negative media',
+    path('M120 111q31-6 44 3q13 10 1 22l-19 14l-9-7l17-11q7-6-2-7l-43 5Z', plum) +
+    line('M143 140l5 4m2-9l4 4m1-11l6 3m-38-10l-1-6m17 6l-1-6', paper, 1.3) +
+    oval(82, 89, 50, 48, slate, ink, 2.6) + oval(79, 84, 49, 47, blue, ink, 2.5) +
+    oval(79, 84, 41, 39, tone(blue, 0.18), slate, 1.55) +
+    oval(79, 84, 7, 7, gold, ink, 1.55) +
+    [[77, 57], [104, 75], [96, 103], [63, 105], [55, 77]].map(([x, y]) => oval(x, y, 8, 8.5, slate, ink, 1.45)).join('') +
+    line('M53 55q18-15 40-10M44 98q11 26 42 25', paleBlue, 1.7)),
+  asset('set-light', 'Fresnel light', 'Production', 'spotlight studio lighting barn doors lamp theater',
+    path('M40 75l-12-22l37 8l8 23m58-15l28-16l9 39l-32-7m-4 18l32 17l-13 25l-26-34m-73-5l-20 32l-18-21l29-22', slate) +
+    path('M55 58h62q18 8 20 34q-2 27-19 36H56q-15-7-17-34q0-25 16-36Z', blue) +
+    oval(116, 93, 23.5, 34, slate, ink, 2.6) +
+    oval(118, 93, 16.5, 26, gold, paper, 1.8) +
+    oval(119, 93, 10, 18, '#f8d08b', brass, 1.4) +
+    line('M51 68l47 0m-51 9h47m-50 9h48m-47 8h46m-46 9h48m-44 8h45M65 131h30', paleBlue, 1.65)),
+  asset('light-stand', 'Lighting stand', 'Production', 'grip tripod studio stand photo lighting pole',
+    path('M85 47h8v74h-8ZM85 115l-36 29l6 5l35-22l36 22l7-5l-40-31Z', slate) +
+    path('M90 116l-3 35h8l3-35Z', brass) +
+    path('M73 32l45 3l23 17l-8 17l-55-8Z', blue) +
+    oval(136, 52, 6, 16, gold, ink, 1.7, 'transform="rotate(11 136 52)"') +
+    rect(81, 72, 16, 10, plum, 3, ink, 1.6) +
+    line('M89 84v23M80 38l28 2m-32 7l27 2m-22 6l18 2', paleBlue, 1.45), 153, 46),
+  asset('reflector', 'Light reflector', 'Production', 'bounce board disc grip set lighting photo',
+    group('rotate(-15 90 88)', oval(90, 88, 52, 51, slate, ink, 2.7) +
+      oval(90, 88, 46, 46, '#dfd8c3', brass, 2.15) +
+      path('M47 101l66-49q16 10 20 24l-65 48q-13-7-21-23Z', paleBlue, 'none') +
+      path('M48 92l54-45q12 0 21 10l-65 59Z', '#eee4cd', 'none') +
+      line('M45 89q0-22 16-34m45 75q18-5 26-23', '#fff1d6', 1.8)) +
+      path('M67 132l-9 12l6 4l11-13Z', slate, ink, 1.6), 151, 46),
+  asset('field-monitor', 'Field monitor', 'Production', 'video camera monitor frame filmmaking director',
+    path('M80 115h18v19l25 5v7H57v-7l23-5Z', slate) +
+    path('M34 59l5-20h101l8 20v58H34Z', warmInk) +
+    rect(39, 58, 104, 60, blue, 4) + rect(47, 64, 88, 45, '#282c46', 2, ink, 1.6) +
+    path('M48 99l23-21l16 13l13-7l33 23H48Z', plum, 'none') +
+    oval(116, 78, 5, 5, gold) +
+    line('M53 76v-6h9m62 0h7v7m0 20v6h-8m-62 0h-8v-8m31-9h13m-6-6v12', paper, 1.2) +
+    oval(128, 114, 2.4, 2.4, clay, ink, 1), 148, 46),
+  asset('walkie-talkie', 'Walkie-talkie', 'Production', 'crew radio communication set walkie signal',
+    rect(105, 26, 8, 27, slate, 2) + rect(62, 50, 56, 93, blue, 8) +
+    path('M71 50V42h12v8m20 2v-8h9v8', slate, ink, 1.5) +
+    rect(73, 62, 33, 22, paleBlue, 3, ink, 1.55) +
+    path('M72 96q16-5 35 0v26q-17 8-35 0Z', slate, ink, 1.6) +
+    line('M79 72h17m-17 5h12m-13 24h23m-23 5h23m-23 5h23m-23 5h23', paper, 1.35) +
+    rect(61, 67, 6, 19, clay, 1, ink, 1.35) + oval(91, 133, 4, 4, gold, ink, 1.45), 147, 29),
+  asset('drone', 'Camera drone', 'Production', 'aerial copter filming rotor aircraft flying camera',
+    path('M63 79l-31-12l-7 11l40 19m50-18l32-12l8 11l-42 19', blue) +
+    path('M62 91l-31 18l10 6l31-14m42-11l35 20l-10 6l-32-16', slate) +
+    oval(28, 70, 22, 5, 'none', slate, 2) + oval(150, 70, 22, 5, 'none', slate, 2) +
+    oval(33, 110, 24, 5, 'none', slate, 2) + oval(147, 110, 24, 5, 'none', slate, 2) +
+    path('M63 80q0-11 14-13h26q13 2 16 16l4 15q0 9-13 10H67q-13 0-12-8Z', mint) +
+    rect(73, 99, 35, 21, slate, 4) + oval(90, 110, 7.5, 7, paleBlue, ink, 1.5) +
+    line('M70 77h36m-30 5h26', paper, 1.7), 142, 46),
+  asset('camera-dolly', 'Camera dolly', 'Production', 'camera cart track wheels grip filmmaking roll',
+    path('M40 125h96l16 13H24Z', slate) + rect(31, 116, 113, 12, blue, 3) +
+    oval(42, 138, 9, 9, plum, ink, 2) + oval(128, 138, 9, 9, plum, ink, 2) +
+    path('M58 115l27-49l13 7l-23 43Z', brass) +
+    path('M81 70l-7-12h57v11Z', slate) +
+    rect(86, 46, 36, 17, blue, 3, ink, 1.6) +
+    path('M121 49l16-6v21l-16-4Z', plum, ink, 1.8) +
+    path('M37 114l-8-41l8-12l8 6l-7 9l8 36Z', mint) +
+    line('M29 133h113M45 120h85m-41-69h25', paleBlue, 1.4), 151, 62),
+  asset('tripod', 'Tripod', 'Production', 'camera stand stabilizer three legs grip filmmaking',
+    path('M80 62h17v29H80Zm-1 23l-32 62l7 3l37-58l35 58l8-4l-33-63Z', slate) +
+    path('M85 91l-5 61h8l8-62Z', brass) +
+    rect(75, 48, 26, 14, slate, 3) + rect(58, 39, 59, 11, blue, 2) +
+    path('M100 63l32 10l-2 6l-33-10Z', plum, ink, 1.55) +
+    line('M70 44h35m-51 94l23-40m47 39l-19-39', paleBlue, 1.55), 153, 45),
+  asset('grip-sandbag', 'Grip sandbag', 'Production', 'weight stand bag film lighting grip',
+    path('M44 103q-8-8-4-18q6-13 20-14h61q17 1 20 17q1 9-5 16l5 21q-4 10-19 11H62q-22-2-24-17Z', plum) +
+    path('M48 91q13-23 43-14q37-8 44 19l-7 17H51Z', tone(plum, 0.25), ink, 1.4) +
+    path('M76 75q-2-13 13-16q17-1 18 15h-7q-2-7-11-7q-7 1-6 9Z', slate, ink, 1.5) +
+    path('M81 80q9-4 20-1l4 55H77Z', slate, ink, 1.45) +
+    line('M48 118q15 6 27 2m33 1q11 1 24-6m-77-23q9-11 21-12m34 2q13 3 18 12', paleBlue, 1.5), 139, 48),
+  asset('equipment-case', 'Equipment case', 'Production', 'flight case shipping gear production camera storage',
+    path('M38 64l24-14h83q11 3 12 12v65l-21 15H37q-12-1-12-11V77q1-9 13-13Z', slate) +
+    rect(27, 66, 111, 76, blue, 6) +
+    path('M27 106h112m0-40l17-10M138 108l17-14', paleBlue, ink, 1.55) +
+    rect(39, 91, 17, 24, brass, 3, ink, 1.65) +
+    rect(108, 91, 16, 24, brass, 3, ink, 1.65) +
+    rect(66, 109, 32, 12, slate, 4, ink, 1.45) +
+    line('M31 71h104m-104 65h102m-92-60l16 0m65 0h9', paper, 1.5), 146, 57),
+  asset('power-reel', 'Power cable reel', 'Production', 'electric cord extension cable power equipment grip',
+    path('M61 132l8-53h14l-9 54h36l-10-54h13l10 54l13 8v7H47v-7Z', slate) +
+    path('M82 52V39h20v14', 'none', plum, 4) +
+    oval(91, 88, 42, 40, slate, ink, 2.5) +
+    oval(91, 88, 35, 34, plum, ink, 2.2) +
+    oval(91, 88, 28, 27, 'none', brass, 1.4) +
+    oval(91, 88, 22, 21, 'none', brass, 1.4) +
+    oval(91, 88, 13, 13, clay, ink, 1.6) +
+    line('M87 83v5m8-5v5m-4 3v3m36 25q31-11 30 14l-6 8', warmInk, 2) +
+    rect(147, 140, 11, 6, blue, 2, ink, 1.45), 151),
+  asset('script-pages', 'Script pages', 'Production', 'screenplay film script print draft storyboard notes',
+    group('rotate(-7 90 90)', rect(54, 46, 80, 103, brass, 3) +
+      rect(49, 41, 80, 103, paleBlue, 3) +
+      rect(44, 37, 80, 103, paper, 3) +
+      line('M53 46l9-3m-3 14h35m-34 5h27m-27 14h48m-48 5h48m-48 5h38m-18 10h14m-23 5h30m-30 5h37m-37 5h32m-43 12h46m-46 5h33', warmInk, 1.55) +
+      line('M103 92l3 5l6-9m-5 27l4-6', maroon, 2)), 152, 43),
+  asset('location-pin', 'Location marker', 'Production', 'map scout place gps location pre-production',
+    path('M33 87l33-10l39 12l42-13l8 55l-46 13l-40-11l-40 10Z', paper) +
+    path('M66 79l38 12l6 51l-42-12Z', '#d4bea3', 'none') +
+    line('M33 115l36-12l77 20m-2-31l-24 26m-80-20l21 25m40-27l-3 26', '#fff0c7', 2.2) +
+    path('M92 115Q60 77 63 58Q65 34 90 34Q118 34 120 59Q122 75 92 115Z', clay) +
+    oval(92, 60, 13, 13, gold, warmInk, 2) + oval(90, 58, 4, 4, paper), 148, 53)
+];
+
 export const props = [
-  ...travelProps, ...investigationProps, ...indoorProps, ...dailyProps, ...foodProps, ...outdoorProps
+  ...travelProps, ...investigationProps, ...indoorProps, ...dailyProps, ...foodProps, ...outdoorProps,
+  ...productionProps
 ];
 
 export function propArt(id) {

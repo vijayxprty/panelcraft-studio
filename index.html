@@ -6,8 +6,11 @@
   <meta name="theme-color" content="#241d42">
   <meta name="description" content="A free visual storyboard studio with an original, customizable illustration library.">
   <title>Panelcraft Studio</title>
+  <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./studio.css">
+  <link rel="stylesheet" href="./timeline.css">
+  <link rel="stylesheet" href="./collaboration.css">
   <script type="module" src="./studio.js"></script>
 </head>
 <body>
@@ -18,6 +21,8 @@
     <div class="mast-spacer"></div>
     <span class="save-status" id="save-status" role="status">Opening studio…</span>
     <button class="top-button" data-action="help" title="Help and shortcuts"><span data-icon="help"></span><span class="help-label">Help</span></button>
+    <button class="top-button live-button" data-action="live-room" title="Open live room"><span data-icon="figure"></span><span>Live room</span></button>
+    <button class="top-button share-button" data-action="review" title="Share for review"><span data-icon="collection"></span><span>Share</span></button>
     <button class="primary export-button" data-action="export"><span data-icon="export"></span>Export</button>
   </header>
 
@@ -73,9 +78,10 @@
 
   <dialog id="dialog" class="dialog"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="font-upload" accept=".woff2,font/woff2" hidden>
   <input type="file" id="upload" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
   <input type="file" id="import-board" accept=".json,application/json" hidden>
-  <input type="file" id="import-script" accept=".txt,.fountain,text/plain" hidden>
+  <input type="file" id="import-script" accept=".txt,.fountain,.fdx,.docx,text/plain,application/xml,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>
   <noscript>Enable JavaScript to open Panelcraft Studio.</noscript>
 </body>
 </html>

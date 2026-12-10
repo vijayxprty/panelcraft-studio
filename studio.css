@@ -38,7 +38,7 @@ h1,h2,h3,p{margin:0}
 .rail-button:hover:not(:disabled){background:#f1ebfb;color:#4f2f8f}
 .rail-button.active{background:#eae0fc;border-color:#ded0f8;color:#4f2f8f}
 .rail-separator{height:1px;background:#e8e0f0;margin:4px 8px}
-.workarea{min-width:0;min-height:0;display:grid;grid-template-rows:54px minmax(0,1fr);background:var(--canvas)}
+.workarea{min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:54px minmax(0,1fr);background:var(--canvas)}
 .workspace-header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 19px 0 24px;background:#fff;border-bottom:1px solid #e5ddef}
 .mode-switch{display:flex;gap:3px;align-items:center}
 .mode-button{display:flex;gap:6px;align-items:center;border-radius:7px;padding:7px 11px;color:#685c79;font-size:12px;font-weight:720;white-space:nowrap}
@@ -212,3 +212,58 @@ kbd{background:#f4effa;border:1px solid #e7ddef;border-radius:4px;padding:1px 5p
 @media(max-width:790px){:root{--top:54px;--rail:60px;--shelf:0px}.masthead{padding-inline:10px;gap:9px}.wordmark{font-size:14px;gap:5px}.logo{width:31px;height:31px}.wordmark-studio,.help-label,.mast-divider,.save-status{display:none}.project-name{font-size:12px}.studio-layout{height:auto;min-height:calc(100dvh - var(--top));grid-template-columns:var(--rail) minmax(0,1fr);grid-template-rows:auto auto}.toolrail{grid-row:1/3}.workarea{min-height:490px;grid-template-rows:45px minmax(0,1fr)}.edit-view{grid-template-rows:minmax(285px,41dvh) 157px}.workspace-header{padding:0 8px}.workspace-stage{padding:9px 9px 6px;gap:6px}.stage-title-row h1{font-size:19px}.shelf{grid-column:2;border-top:1px solid #ded5e8;min-height:300px;max-height:620px}.asset-grid{grid-template-columns:repeat(auto-fill,minmax(115px,1fr))}.timeline-header,.timeline-track{padding-inline:8px}.timeline-actions{gap:3px}.timeline-label{gap:4px}.timeline-label h2{font-size:12px}.timeline-label .small-meta{display:none}.timeline-header{padding-block:4px}.shot-card{width:101px}.new-shot-tile{height:60px}.mode-button{padding:6px;font-size:11px;gap:3px}.button-play{padding:4px}.button-play span:last-child{display:none}.frame-size{display:none}.rail-button{width:51px}.alternate-view{padding:13px 8px}.page-header h1{font-size:19px}}
 @media(max-width:415px){:root{--rail:51px}.rail-button{width:44px;font-size:8px}.mode-button svg{display:none}.top-button{display:none}.export-button{padding:5px 8px}.stage-options>.quiet{font-size:10px;padding:2px 4px}.stage-options>.quiet svg{width:13px}.shelf-head{padding-block:9px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+.mode-switch{min-width:0;flex:0 1 auto;overflow-x:auto;scrollbar-width:none;padding:4px 2px}
+.mode-switch::-webkit-scrollbar{display:none}
+.mode-button{flex:none}
+.wide-mode{grid-template-columns:var(--rail) minmax(0,1fr)}
+.wide-mode .shelf{display:none}
+.asset-shell{min-width:0;position:relative}
+.asset-shell .asset-card{width:100%}
+.asset-favorite{position:absolute;top:5px;left:5px;display:grid;place-items:center;width:23px;height:23px;border-radius:5px;padding:0;color:#412b68;background:#fff9;opacity:0}
+.asset-shell:focus-within .asset-favorite,.asset-shell:hover .asset-favorite,.asset-favorite.active{opacity:1}
+.asset-favorite.active svg{fill:#ffcf62;stroke:#613d24}
+.category-row .category-select{margin-right:auto}
+.category-row .icon-button{width:24px;height:24px}
+.room-readonly .canvas-layer{cursor:default}
+.script-import-preview{display:grid;gap:5px;max-height:260px;overflow:auto}
+.script-import-preview label,.checkbox-field{display:flex;gap:8px;align-items:center;padding:6px 8px;font-size:13px;color:#50425f}
+.script-import-preview label{border:1px solid #eee6f4;border-radius:6px}
+.script-import-preview .small-meta{margin-left:auto}
+.checkbox-field input,.script-import-preview input{accent-color:#704ab2}
+.expanded-script{padding-block:36px;max-width:730px}
+.screenplay-title{text-align:center;border-bottom:1px solid #ede5f2;padding-bottom:20px}
+.screenplay-title h2{font-family:"Courier New",monospace;font-size:22px;letter-spacing:-.4px}
+.screenplay-title p{font:13px/1.6 "Courier New",monospace;color:#675673}
+.script-shot{display:flex;justify-content:space-between;align-items:center}
+.script-block{display:flex;flex-direction:column;gap:4px}
+.script-block textarea{min-height:36px}
+.script-block--cue,.script-block--dialogue,.script-block--parenthetical,.script-block--lyrics{margin-inline:12%}
+.script-block--cue textarea{text-transform:uppercase;text-align:center}
+.script-block--translation,.script-block--caption textarea{text-align:center}
+.script-block--note textarea{background:#fff8e6}
+.script-block--lyrics textarea{font-style:italic}
+.script-tools{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.script-tools select,.shot-search input{width:auto;border:1px solid #e9dff3;color:#544065;background:#faf7fd;border-radius:6px;font-size:11px;padding:5px}
+.script-tools .quiet{font-size:10px;min-height:24px;padding:2px 3px}
+.script-tools .quiet svg{width:12px;height:12px}
+.shot-search{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+.shot-search input{font-size:13px;padding:8px;min-width:80px;width:min(400px,100%)}
+.bible-cover{min-height:216px;display:grid;align-items:end;position:relative;isolation:isolate;border-radius:12px;overflow:hidden;color:#fff;padding:26px}
+.bible-cover-art{position:absolute;inset:0;z-index:-1;opacity:.76}
+.bible-cover-art:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,#190f2be0,transparent 85%)}
+.bible-cover-art svg{width:100%;height:100%;object-fit:cover}
+.bible-cover h2{font-size:clamp(26px,5vw,50px);letter-spacing:-.03em;line-height:1.08}
+.bible-cover p{margin-top:7px;color:#f0e3ff}
+.bible-synopsis{margin-block:17px;font-size:13px}
+.bible-section{margin-top:20px;display:grid;gap:9px}
+.bible-section h2{font-size:16px}
+.bible-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,180px),1fr));gap:9px}
+.bible-card{min-width:0;display:grid;gap:8px;border:1px solid #e6dcef;border-radius:8px;background:#fff;padding:8px}
+.bible-card-art{display:grid;place-items:center;height:100px;background:#f2ebf8;overflow:hidden;border-radius:5px}
+.bible-card-art svg{width:100%;height:100%}
+.bible-card h3{font-size:13px}
+.bible-card textarea{min-height:44px}
+@media(max-width:1090px){.masthead{gap:12px}.mode-button{padding-inline:7px}}
+@media(max-width:790px){.wide-mode{grid-template-rows:auto}.wide-mode .toolrail{grid-row:1}.mode-switch{flex:1 1 auto}.workspace-header>*:last-child{flex-shrink:0}.live-button span:last-child,.share-button span:last-child{display:none}.live-button,.share-button{min-width:28px;padding-inline:5px}.bible-cover{padding:15px;min-height:152px}.bible-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,125px),1fr))}.asset-favorite{opacity:1}.page-header{flex-wrap:wrap}}
+@media(max-width:415px){.masthead .share-button{display:inline-flex}.masthead .live-button{display:none}.script-block--cue,.script-block--dialogue,.script-block--parenthetical,.script-block--lyrics{margin-inline:5%}}

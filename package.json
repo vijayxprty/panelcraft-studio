@@ -1,10 +1,10 @@
 {
   "name": "panelcraft-studio",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "check": "node --check studio.js && node --check renderer.js && node --check project.js && node --check backgrounds.js && node --check cast.js && node --check animatic.js"
+    "check": "for file in *.js; do node --check \"$file\" || exit; done"
   }
 }

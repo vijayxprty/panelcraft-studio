@@ -1,3 +1,6 @@
+import { hairStyles, tops, headAngles, bodyAngles, gestures, stances, accessoryStates } from './cast.js';
+import { normalizeFonts } from './font-library.js';
+
 const DATABASE_NAME = 'panelcraft-studio'
 const DATABASE_STORE = 'workspace'
 const PROJECTS_KEY = 'projects'
@@ -153,6 +156,10 @@ const validShapes = new Set(['rect', 'ellipse', 'arrow', 'star', 'line'])
 const validPoses = new Set(['standing', 'walking', 'waving', 'sitting', 'running', 'pointing', 'thinking'])
 const validExpressions = new Set(['neutral', 'happy', 'sad', 'angry', 'surprised'])
 const validAlignments = new Set(['left', 'center', 'right'])
+const characterChoices = {hairStyle:hairStyles,top:tops,headAngle:headAngles,bodyAngle:bodyAngles,gesture:gestures,stance:stances,glasses:accessoryStates,beard:accessoryStates}
+const validBlocks = new Set(['action','cue','dialogue','parenthetical','transition','caption','note','lyrics'])
+export const looks = [['original','Original'],['noir','Silver nitrate'],['sepia','Warm archive'],['blue','Blue hour'],['pastel','Soft color'],['punch','High contrast']]
+const validTransitions = new Set(['cut','crossfade','fade-black','wipe-left','wipe-right','slide-left','zoom'])
 
 function cleanText(value, length, fallback = '') {
   return typeof value === 'string' ? value.replace(/\u0000/g, '').slice(0, length) : fallback
@@ -197,7 +204,22 @@ function characterOptions(value) {
     const color = colorValue(input[choice], '')
     if (color) output[choice] = color
   }
+  for (const [choice,values] of Object.entries(characterChoices)) if (values.includes(input[choice])) output[choice]=input[choice]
   return output
+}
+
+function cleanAudio(value) {
+  if (!isObject(value)) return null
+  if (typeof value.src !== 'string' || value.src.length > 11_300_000 ||
+    !/^data:(?:audio\/(?:webm|ogg|mpeg|mp3|wav|x-wav|mp4|aac|x-m4a|flac|x-flac|aiff|x-aiff)|video\/webm)(?:;codecs=[a-z0-9,._ -]+)?;base64,[a-z0-9+/]+={0,2}$/i.test(value.src)) return null
+  return {name:title(value.name,'Audio track'),src:value.src,volume:numberBetween(value.volume,0,1,1),start:numberBetween(value.start,0,3600,0),muted:value.muted===true}
+}
+
+function cleanProperties(value, allowed) {
+  const result={}
+  if (!isObject(value)) return result
+  for (const [key,content] of Object.entries(value)) if (allowed.has(key)) result[key]=cleanText(content,400)
+  return result
 }
 
 function rasterUrl(value) {
@@ -234,6 +256,7 @@ function cleanLayer(input, uniqueId) {
     hidden: input.hidden === true,
     locked: input.locked === true,
     flipX: input.flipX === true,
+    group: identifier(input.group),
   }
   switch (type) {
     case 'character':
@@ -243,7 +266,13 @@ function cleanLayer(input, uniqueId) {
     case 'image': {
       const src = rasterUrl(input.src)
       if (!src) throw new Error('A layer has an invalid image. Import a PNG, JPEG, WebP, GIF, or AVIF under 16 MB.')
-      return { ...output, src }
+      return { ...output, src, brightness:numberBetween(input.brightness,20,200,100), contrast:numberBetween(input.contrast,0,200,100),
+        saturation:numberBetween(input.saturation,0,200,100), exposure:numberBetween(input.exposure,-100,100,0), grayscale:input.grayscale===true,
+        crop:numberBetween(input.crop,100,300,100),cropX:numberBetween(input.cropX,-100,100,0),cropY:numberBetween(input.cropY,-100,100,0),
+        erasures:Array.isArray(input.erasures)?input.erasures.slice(0,100).filter(isObject).map(stroke=>({
+          width:numberBetween(stroke.width,.005,.5,.06),points:Array.isArray(stroke.points)?stroke.points.slice(0,1500).filter(point=>Array.isArray(point)&&point.length===2)
+            .map(([x,y])=>[numberBetween(x,0,1,0),numberBetween(y,0,1,0)]):[]
+        })):[] }
     }
     case 'bubble':
     case 'text':
@@ -256,6 +285,7 @@ function cleanLayer(input, uniqueId) {
         fontSize: numberBetween(input.fontSize, 4, 350, 22),
         style: identifier(input.style, type === 'bubble' ? 'speech' : 'plain'),
         align: validAlignments.has(input.align) ? input.align : 'center',
+        font: identifier(input.font,'sans'),
       }
     case 'shape':
       return {
@@ -300,12 +330,26 @@ export function validateProject(input) {
   let shotCount = 0
   let layerCount = 0
   let imageLength = 0
+  const customColumns=Array.isArray(input.customColumns)?input.customColumns.slice(0,12).filter(isObject).map(column=>({
+    id:uniqueId(column.id),name:title(column.name,'Property')
+  })):[]
+  const propertyKeys=new Set(customColumns.map(column=>column.id))
+  const originalKeys=new Set(Array.isArray(input.customColumns)?input.customColumns.map(column=>column?.id).filter(key=>propertyKeys.has(key)):[])
+  const scriptMeta=isObject(input.scriptMeta)?input.scriptMeta:{}
+  const bible=isObject(input.bible)?input.bible:{}
   return {
     id,
     title: title(input.title, 'Untitled storyboard'),
     width: Math.round(numberBetween(input.width, 120, 3840, 960)),
     height: Math.round(numberBetween(input.height, 120, 3840, 540)),
     cast,
+    customColumns,
+    fonts:normalizeFonts(input.fonts),
+    look:looks.some(([key])=>key===input.look)?input.look:'original',
+    scriptMeta:Object.fromEntries(['title','credit','author','draft','contact'].map(key=>[key,cleanText(scriptMeta[key],350)])),
+    bible:{synopsis:cleanText(bible.synopsis,5000),cover:identifier(bible.cover),color:colorValue(bible.color,'#26203d'),
+      notes:Object.fromEntries(Object.entries(isObject(bible.notes)?bible.notes:{}).slice(0,300).filter(([key])=>/^[a-z0-9-]{1,120}$/i.test(key)).map(([key,value])=>[key,cleanText(value,1200)]))},
+    video:{music:cleanAudio(input.video?.music),voice:cleanAudio(input.video?.voice)},
     scenes: scenes.length ? scenes.map((scene, index) => {
       if (!isObject(scene)) throw new Error('The project has an invalid scene.')
       const sceneId = uniqueId(scene.id)
@@ -331,6 +375,10 @@ export function validateProject(input) {
             duration: numberBetween(shot.duration, 0.25, 600, 3),
             background: identifier(shot.background, 'blank'),
             color: colorValue(shot.color, DEFAULT_COLOR),
+            look:looks.some(([key])=>key===shot.look)?shot.look:'',
+            transition:validTransitions.has(shot.transition?.type)?{type:shot.transition.type,duration:numberBetween(shot.transition.duration,.1,3,.5)}:undefined,
+            properties:cleanProperties(shot.properties,originalKeys),
+            blocks:Array.isArray(shot.blocks)?shot.blocks.slice(0,200).filter(block=>validBlocks.has(block?.type)&&typeof block.text==='string').map(block=>({type:block.type,text:cleanText(block.text,8000)})):undefined,
             layers: layers.map(value => {
               const clean = cleanLayer(value, uniqueId)
               imageLength += clean.src?.length ?? 0
@@ -467,9 +515,11 @@ function csvCell(value) {
 }
 
 export function shotListCsv(project) {
-  const columns = ['Scene number', 'Scene', 'Shot number', 'Shot', 'Size', 'Angle', 'Location', 'Duration (seconds)', 'Dialogue', 'Notes']
+  const custom=project.customColumns || []
+  const columns = ['Scene number', 'Scene', 'Shot number', 'Shot', 'Size', 'Angle', 'Location', 'Duration (seconds)', 'Dialogue', 'Notes','Cast',...custom.map(column=>column.name)]
   const rows = project.scenes.flatMap((scene, sceneIndex) => scene.shots.map((shot, shotIndex) => [
     sceneIndex + 1, scene.title, shotIndex + 1, shot.title, shot.camera, shot.angle, shot.location, shot.duration, shot.dialogue, shot.notes,
+    [...new Set(shot.layers.filter(layer=>layer.type==='character'&&!layer.hidden).map(layer=>layer.name))].join(', '),...custom.map(column=>shot.properties?.[column.id]),
   ]))
   return [columns, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
 }
@@ -664,7 +714,7 @@ async function rasterLabels(labels, width, height) {
   context.fillRect(0, 0, width, height)
   for (const { text, x, y, size, bold, color } of labels) {
     context.fillStyle = `rgb(${color.map(channel => Math.round(channel * 255)).join(',')})`
-    context.font = `${bold ? 'bold ' : ''}${size}px Arial, sans-serif`
+    context.font = `${bold ? 'bold ' : ''}${size}px ${labels[0]?.font || 'Arial, sans-serif'}`
     context.fillText(text, x, y)
   }
   return { data: await jpeg(canvas), width: canvas.width, height: canvas.height }
@@ -781,4 +831,54 @@ export async function makeStoryboardPdf(pages) {
   }
   objects[2] = [`<< /Type /Pages /Count ${pageIds.length} /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] >>`]
   return buildPdf(objects)
+}
+
+export async function makeScreenplayPdf(title, author, rows) {
+  const objects=[null,['<< /Type /Catalog /Pages 2 0 R >>'],null];
+  const add=body=>objects.push(Array.isArray(body)?body:[body])-1;
+  const regular=add('<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>');
+  const bold=add('<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>');
+  const pages=[];
+  const {context}=newCanvas(1,1);
+  const width=612,height=792,font='Courier New, monospace',ink=[0.1,0.1,0.1];
+  const makeLabel=(text,x,y,bold=false)=>({text,x,y,size:12,color:ink,bold,font});
+  async function addPage(labels) {
+    let command=pageLabels(labels,height), art='';
+    if (command===null) {
+      const artwork=add(jpegStream(await rasterLabels(labels,width,height)));
+      command=placeImage('Artwork',0,0,width,height);
+      art=` /XObject << /Artwork ${artwork} 0 R >>`;
+    }
+    const stream=add(pdfStream(command));
+    pages.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Contents ${stream} 0 R /Resources << /Font << /Regular ${regular} 0 R /Bold ${bold} 0 R >>${art} >> >>`));
+  }
+  const centered=(text,y,bold)=>makeLabel(text,(width-context.measureText(text).width)/2,y,bold);
+  context.font=`12px ${font}`;
+  const cover=wrapText(String(title).toUpperCase(),420,context.measureText.bind(context)).map((line,index)=>centered(line,332+index*16,true));
+  if (author) cover.push(centered(String(author).slice(0,75),365+cover.length*16,false));
+  await addPage(cover);
+  let labels=[],y=77;
+  async function flush() {
+    if (!labels.length) return;
+    labels.push(makeLabel(`${pages.length}.`,526,39));
+    await addPage(labels);
+    labels=[];y=77;
+  }
+  const indents={cue:[297,213],dialogue:[180,250],parenthetical:[217,220],lyrics:[180,250],transition:[345,170],caption:[144,330]};
+  for (const row of rows) {
+    if (['split','note'].includes(row.type)) continue;
+    const [x,lineWidth]=indents[row.type]||[108,420];
+    const upper=['heading','cue','transition'].includes(row.type);
+    const lines=wrapText(upper?row.text.toUpperCase():row.text,lineWidth,context.measureText.bind(context));
+    if (row.type==='cue' && y>676) await flush();
+    for (const line of lines) {
+      if (y>718) await flush();
+      labels.push(makeLabel(line,x,y,row.type==='heading'));
+      y+=14;
+    }
+    if (!['cue','parenthetical'].includes(row.type)) y+=14;
+  }
+  await flush();
+  objects[2]=[`<< /Type /Pages /Count ${pages.length} /Kids [${pages.map(id=>`${id} 0 R`).join(' ')}] >>`];
+  return buildPdf(objects);
 }
