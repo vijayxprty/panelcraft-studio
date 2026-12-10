@@ -1,5 +1,8 @@
 import { svgToCanvas } from './project.js';
 import { shotSvg } from './renderer.js';
+import { cleanKeyframes, sampleKeyframes } from './custom-keyframes.js';
+
+export { cleanKeyframes } from './custom-keyframes.js';
 
 export const motionChoices = [
   ['none', 'Still camera'],
@@ -117,7 +120,7 @@ function renderedLayer(shot, project, part, scale, phase = '', mouth = '') {
     } : options,
   };
   const frame = shotSvg({
-    ...shot, look: null, background: 'blank', color: '#00000000', layers: [subject],
+    ...shot, look: null, background: 'blank', backgroundAsset: '', color: '#00000000', layers: [subject],
   }, { ...project, look: null, width, height });
   const imageScale = Math.min(scale, 4096 / Math.max(width, height), Math.sqrt(4_000_000 / (width * height)));
   const pixelWidth = Math.max(1, Math.round(width * imageScale));
@@ -131,23 +134,27 @@ function renderedLayer(shot, project, part, scale, phase = '', mouth = '') {
  * Additional speaker names allow voice clips outside the written dialogue to
  * drive the same character variants. Set talking for unlabeled voices.
  */
-export async function prepareMotionShot(shot, project, { maxSide = 1280, speakers = [], talking = false } = {}) {
+export async function prepareMotionShot(shot, project, {
+  maxSide = 1280, speakers = [], talking = false, forceLayers = false, prepareSpeech = true,
+} = {}) {
   const { width, height } = project;
   const maximum = Number.isFinite(maxSide) ? bound(maxSide, 320, 3840) : 1280;
   const scale = Math.min(1, maximum / Math.max(width, height));
   const visible = (shot.layers || []).filter(layer => !layer.hidden);
   const camera = configuration(shot.motion, cameraTypes);
+  const cameraKeys = cleanKeyframes(shot.keyframes, 'camera');
+  const layerKeys = new Map(visible.map(layer => [layer.id, cleanKeyframes(layer.keyframes, 'layer')]));
   const roster = candidatesFor(visible, project);
-  const names = spokenNames(shot);
+  const names = prepareSpeech ? spokenNames(shot) : new Set();
   for (const name of speakers || []) if (assetName(name)) names.add(assetName(name));
   const actorIds = new Set([...names].map(name => findSpeaker(roster, name)).filter(Boolean));
-  if (!names.size && roster.length === 1 && (talking || shot.dialogue?.trim())) actorIds.add(roster[0].id);
-  const hasLayerMotion = visible.some(layer => configuration(layer.motion, layerTypes).strength > 0);
-  const splitArt = hasLayerMotion || actorIds.size > 0;
+  if (prepareSpeech && !names.size && roster.length === 1 && (talking || shot.dialogue?.trim())) actorIds.add(roster[0].id);
+  const hasLayerMotion = visible.some(layer => layerKeys.get(layer.id).length || configuration(layer.motion, layerTypes).strength > 0);
+  const splitArt = forceLayers || hasLayerMotion || actorIds.size > 0;
   const still = !hasLayerMotion ? await svgToCanvas(shotSvg(shot, project), width, height, scale) : null;
   const art = {
-    width, height, camera, still, roster, actorIds, hasLayerMotion,
-    animated: camera.strength > 0 || splitArt,
+    width, height, camera, cameraKeys, still, roster, actorIds, hasLayerMotion,
+    animated: cameraKeys.length > 0 || camera.strength > 0 || hasLayerMotion || actorIds.size > 0,
   };
   if (!splitArt) return art;
 
@@ -156,7 +163,7 @@ export async function prepareMotionShot(shot, project, { maxSide = 1280, speaker
     const pad = plotPadding(layer);
     const motion = configuration(layer.motion, layerTypes);
     return {
-      layer, pad, motion,
+      layer, pad, motion, keyframes: layerKeys.get(layer.id),
       width: Math.ceil(layer.width + pad * 2),
       height: Math.ceil(layer.height + pad * 2),
       phases: layer.type === 'character' && walkMotion(motion) ? walkPhases : [''],
@@ -238,11 +245,25 @@ function mouthFrame(shape) {
   return '';
 }
 
-function applyCamera(ctx, art, progress, seconds) {
+function applyCamera(ctx, art, progress, seconds, keys) {
   const { width, height, camera } = art;
-  const [zoom, x, y] = cameraTransform(camera, width, height, progress, seconds);
-  ctx.translate(width / 2 + x, height / 2 + y);
-  ctx.scale(zoom, zoom);
+  const frame = sampleKeyframes(keys ?? art.cameraKeys, progress);
+  if (frame) {
+    const angle = frame.rotation * radians;
+    const horizontal = Math.abs(Math.cos(angle)) * width + Math.abs(Math.sin(angle)) * height;
+    const vertical = Math.abs(Math.cos(angle)) * height + Math.abs(Math.sin(angle)) * width;
+    const zoom = frame.scale * Math.max(horizontal / width, vertical / height);
+    const panX = Math.max(0, width * zoom - horizontal) / 2;
+    const panY = Math.max(0, height * zoom - vertical) / 2;
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(angle);
+    ctx.translate(-frame.x * panX, -frame.y * panY);
+    ctx.scale(zoom, zoom);
+  } else {
+    const [zoom, x, y] = cameraTransform(camera, width, height, progress, seconds);
+    ctx.translate(width / 2 + x, height / 2 + y);
+    ctx.scale(zoom, zoom);
+  }
   ctx.translate(-width / 2, -height / 2);
 }
 
@@ -252,17 +273,20 @@ function framePhase(part, seconds) {
   return ['', 'passing', 'return', 'passing'][index];
 }
 
-function drawParts(ctx, art, progress, seconds, speaker, mouth) {
+function drawParts(ctx, art, progress, seconds, speaker, mouth, layerDrafts) {
   ctx.drawImage(art.backdrop, 0, 0, art.width, art.height);
   for (const part of art.parts) {
     const { layer } = part;
+    const key = sampleKeyframes(layerDrafts?.get(layer.id) ?? part.keyframes, progress);
     const phase = framePhase(part, seconds);
     const currentMouth = layer.id === speaker ? mouth : '';
     const image = part.frames.get(`${phase}:${currentMouth}`) || part.frames.get(`${phase}:`);
-    const [dx, dy, scale, opacity] = movement(part, art.width, art.height, progress, seconds);
+    const [dx, dy, scale, opacity] = key
+      ? [key.x * art.width, key.y * art.height, key.scale, key.opacity]
+      : movement(part, art.width, art.height, progress, seconds);
     ctx.save();
     ctx.translate(layer.x + dx, layer.y + dy);
-    ctx.rotate((layer.rotation || 0) * radians);
+    ctx.rotate(((layer.rotation || 0) + (key?.rotation || 0)) * radians);
     ctx.scale(scale, scale);
     ctx.globalAlpha *= opacity;
     ctx.drawImage(image, -layer.width / 2 - part.pad, -layer.height / 2 - part.pad, part.width, part.height);
@@ -276,7 +300,9 @@ function sameCanvasSpace(ctx, width, height) {
 }
 
 /** Draw a complete frame, without SVG work or promises on the playback loop. */
-export function renderMotionShot(ctx, shot, project, art, localTime, { mouth = 0, speaker = '' } = {}) {
+export function renderMotionShot(ctx, shot, project, art, localTime, {
+  mouth = 0, speaker = '', cameraDraft, layerDrafts,
+} = {}) {
   if (!art) return false;
   const { width, height } = art;
   const duration = Number.isFinite(shot.duration) && shot.duration > 0 ? shot.duration : 3;
@@ -287,19 +313,20 @@ export function renderMotionShot(ctx, shot, project, art, localTime, { mouth = 0
   const actor = art.actorIds.has(match) ? match : null;
   ctx.save();
   sameCanvasSpace(ctx, width, height);
-  applyCamera(ctx, art, progress, seconds);
-  if (art.still && (!art.hasLayerMotion && (!actor || !art.parts))) {
+  applyCamera(ctx, art, progress, seconds, cameraDraft);
+  const previewLayerMotion = layerDrafts?.size > 0 && art.parts;
+  if (art.still && !art.hasLayerMotion && !previewLayerMotion && (!actor || !art.parts)) {
     ctx.drawImage(art.still, 0, 0, width, height);
   } else if (art.composite) {
     const working = art.composite.getContext('2d');
     working.save();
     sameCanvasSpace(working, width, height);
-    drawParts(working, art, progress, seconds, actor, opened);
+    drawParts(working, art, progress, seconds, actor, opened, layerDrafts);
     working.restore();
     ctx.filter = art.filter;
     ctx.drawImage(art.composite, 0, 0, width, height);
   } else {
-    drawParts(ctx, art, progress, seconds, actor, opened);
+    drawParts(ctx, art, progress, seconds, actor, opened, layerDrafts);
   }
   ctx.restore();
   return true;

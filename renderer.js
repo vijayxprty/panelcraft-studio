@@ -1,6 +1,7 @@
 import { backgroundArt } from './backgrounds.js';
 import { characterArt, propArt } from './cast.js';
 import { customTypeface, fontFor, installFonts, svgFonts } from './font-library.js';
+import { findCustomAsset, isCustomImageSource } from './custom-assets.js';
 
 const paths = {
   chevron:'<path d="m9 18 6-6-6-6"/>', down:'<path d="m6 9 6 6 6-6"/>', plus:'<path d="M12 5v14M5 12h14"/>', minus:'<path d="M5 12h14"/>',
@@ -124,9 +125,23 @@ function shapeArt(layer) {
   }
 }
 
+function renderMedia(asset, width, height, { mouth, fitOverride, thumbnail } = {}) {
+  const open = typeof mouth === 'number' ? mouth > 0 : ['open', 'small', 'wide', 'round'].includes(mouth);
+  const source = thumbnail && isCustomImageSource(asset.thumb) ? asset.thumb
+    : open && isCustomImageSource(asset.mouthSrc) ? asset.mouthSrc : asset.src;
+  const fit = fitOverride === 'contain' || fitOverride === 'cover' ? fitOverride
+    : asset.fit || (asset.kind === 'background' ? 'cover' : 'contain');
+  const sizing = fit === 'cover' ? 'xMidYMid slice' : 'xMidYMid meet';
+  return `<svg width="${width}" height="${height}" overflow="hidden" pointer-events="none"><image width="${width}" height="${height}" href="${escapeHtml(source)}" preserveAspectRatio="${sizing}"/></svg>`;
+}
+
 function layerArt(layer, project) {
   switch(layer.type) {
-    case 'character': return `<svg width="${layer.width}" height="${layer.height}" viewBox="0 0 220 340" overflow="visible">${characterArt(layer.asset,layer.options || {})}</svg>`;
+    case 'character': {
+      const imported = findCustomAsset(project, layer.asset, 'character');
+      if (imported) return renderMedia(imported, layer.width, layer.height, { mouth: layer.options?.mouth });
+      return `<svg width="${layer.width}" height="${layer.height}" viewBox="0 0 220 340" overflow="visible">${characterArt(layer.asset,layer.options || {})}</svg>`;
+    }
     case 'prop': return `<svg width="${layer.width}" height="${layer.height}" viewBox="0 0 180 180" overflow="visible">${propArt(layer.asset)}</svg>`;
     case 'text': return copyText(layer,false,project);
     case 'bubble': return copyText(layer,true,project);
@@ -166,7 +181,10 @@ function layerMarkup(layer, selectedId, interactive, project, overlayOnly = fals
 export function shotSvg(shot, project, options = {}) {
   const {width:w,height:h} = project;
   const { interactive = false, selectedId = null, guides = false, title = '' } = options;
-  const backdrop = shot.background !== 'blank' ? backgroundArt(shot.background) : '';
+  const importedBackdrop = findCustomAsset(project, shot.backgroundAsset, 'background');
+  const backdrop = !importedBackdrop && shot.background !== 'blank' ? backgroundArt(shot.background) : '';
+  const backdropMarkup = importedBackdrop ? renderMedia(importedBackdrop, w, h, { fitOverride: shot.backgroundFit })
+    : backdrop ? `<svg width="${w}" height="${h}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" pointer-events="none">${backdrop}</svg>` : '';
   const layers = (shot.layers || []).filter(layer => !layer.hidden);
   const selected = interactive && layers.find(layer => layer.id === selectedId);
   const extraSelected = new Set(options.selectedIds || []);
@@ -176,10 +194,14 @@ export function shotSvg(shot, project, options = {}) {
   const look={noir:'grayscale(1) contrast(1.16)',sepia:'sepia(.54) saturate(.85)',blue:'sepia(.22) hue-rotate(181deg) saturate(.85)',pastel:'contrast(.79) saturate(.84) brightness(1.16)',punch:'contrast(1.22) saturate(1.14)'}[shot.look || project.look];
   const guidesMarkup = guides ? `<path d="M${w/3} 0v${h}m${w/3} ${-h}v${h}M0 ${h/3}h${w}m${-w} ${h/3}h${w}" stroke="#fff" stroke-opacity=".72" stroke-dasharray="6 5" stroke-width="1.5" pointer-events="none"/>` : '';
   const selectionOverlay=interactive?layers.filter(layer=>extraSelected.has(layer.id)).map(layer=>layerMarkup(layer,layer.id,true,project,true)).join(''):'';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" ${interactive ? 'class="canvas-root"' : ''} role="img" aria-label="${escapeHtml(title || shot.title || 'Storyboard frame')}">${embeddedFonts?`<style>${embeddedFonts}</style>`:''}<g${look?` style="filter:${look}"`:''}><rect width="${w}" height="${h}" fill="${escapeHtml(shot.color || '#eeeaf6')}"/>${backdrop ? `<svg width="${w}" height="${h}" viewBox="0 0 960 540" preserveAspectRatio="xMidYMid slice" pointer-events="none">${backdrop}</svg>` : ''}${layers.map(layer=>layerMarkup(layer,'',interactive,project)).join('')}</g>${guidesMarkup}${selectionOverlay}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" ${interactive ? 'class="canvas-root"' : ''} role="img" aria-label="${escapeHtml(title || shot.title || 'Storyboard frame')}">${embeddedFonts?`<style>${embeddedFonts}</style>`:''}<g${look?` style="filter:${look}"`:''}><rect width="${w}" height="${h}" fill="${escapeHtml(shot.color || '#eeeaf6')}"/>${backdropMarkup}${layers.map(layer=>layerMarkup(layer,'',interactive,project)).join('')}</g>${guidesMarkup}${selectionOverlay}</svg>`;
 }
 
 export function assetSvg(asset, kind) {
   const viewBox = { character:'0 0 220 340', prop:'0 0 180 180', background:'0 0 960 540' }[kind];
+  if (asset.kind === kind && kind !== 'prop' && isCustomImageSource(asset.src)) {
+    const [, , width, height] = viewBox.split(' ');
+    return `<svg viewBox="${viewBox}" aria-hidden="true" focusable="false">${renderMedia(asset, width, height, { thumbnail: true })}</svg>`;
+  }
   return `<svg viewBox="${viewBox}" aria-hidden="true" focusable="false">${asset.art || (kind==='character'?characterArt(asset.asset,asset.options):'')}</svg>`;
 }

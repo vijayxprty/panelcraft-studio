@@ -3,6 +3,7 @@ import { escapeHtml, fileSlug, icon, shotSvg } from './renderer.js';
 import { motionChoices, layerMotionChoices, prepareMotionShot, renderMotionShot } from './motion.js';
 import { voiceChoices, dialogueAudioSupported, prepareDialogue } from './dialogue.js';
 import { applyScriptBlocks } from './screenplay.js';
+import { voicePresets, voicePreset, normalizeVoiceEffects, processVoice } from './voice-effects.js';
 
 const transitions = [
   ['cut', 'Cut'], ['crossfade', 'Crossfade'], ['fade-black', 'Fade through black'],
@@ -19,10 +20,16 @@ const sizes = ['Extreme wide shot','Wide shot','Full shot','Medium shot','Medium
 const angles = ['Eye level','Low angle','High angle','Overhead','Dutch angle','Over the shoulder','Point of view'];
 const inspectorModes = [['motion','Animate'],['dialogue','Dialogue'],['timing','Timing']];
 const noDialogue = { tracks: [], cues: [] };
+const effectFields = [
+  ['pitch','Pitch (semitones)',-12,12], ['bass','Bass (dB)',-15,15],
+  ['brightness','Brightness (dB)',-15,15], ['gain','Output gain (dB)',-18,12]
+];
+const decodedAudioBuffers = new Map();
+const processedVoiceBuffers = new WeakMap();
 
 function isMoving(shot) {
-  return Boolean((shot.motion?.type && shot.motion.type !== 'none') || shot.layers?.some(layer =>
-    !layer.hidden && layer.motion?.type && layer.motion.type !== 'none'));
+  return Boolean(shot.keyframes?.length || (shot.motion?.type && shot.motion.type !== 'none') || shot.layers?.some(layer =>
+    !layer.hidden && (layer.keyframes?.length || (layer.motion?.type && layer.motion.type !== 'none'))));
 }
 
 function hasDialogue(shot) {
@@ -75,7 +82,7 @@ export function videoClips(project) {
       const duration = number(shot.duration, 0.25, 600, 3);
       const type = transitionNames.has(shot.transition?.type) ? shot.transition.type : 'cut';
       const clip = {
-        id: shot.id, scene: scene.title, tag: `${sceneIndex + 1}.${String(index + 1).padStart(2, '0')}`,
+        id: shot.id, scene: scene.title, sceneId: scene.id, tag: `${sceneIndex + 1}.${String(index + 1).padStart(2, '0')}`,
         shot, start: time, end: time + duration, duration, type,
         transitionDuration: number(shot.transition?.duration, 0.1, 3, 0.5)
       };
@@ -193,8 +200,10 @@ function framePainter(ctx, project) {
 }
 
 function activeTracks(project) {
-  return audioTracks.map(([id]) => project.video?.[id])
-    .filter(track => track?.src && !track.muted && number(track.volume, 0, 1, 1) > 0);
+  return audioTracks.flatMap(([id]) => {
+    const track = project?.video?.[id];
+    return track?.src && !track.muted && number(track.volume,0,1,1)>0 ? [{...track,id}] : [];
+  });
 }
 
 function audioSourceBytes(src) {
@@ -205,6 +214,63 @@ function audioSourceBytes(src) {
   const raw = atob(src.slice(src.indexOf(',') + 1));
   if (raw.length > audioLimit) throw new Error('Choose an audio file no larger than 8 MB.');
   return Uint8Array.from(raw, character => character.charCodeAt(0)).buffer;
+}
+
+function decodeAudio(context,src) {
+  let byRate=decodedAudioBuffers.get(src);
+  if (!byRate) {
+    if (decodedAudioBuffers.size>=4) decodedAudioBuffers.delete(decodedAudioBuffers.keys().next().value);
+    byRate=new Map();
+    decodedAudioBuffers.set(src,byRate);
+  }
+  const rate=context.sampleRate;
+  if (!byRate.has(rate)) {
+    if (byRate.size>=2) byRate.delete(byRate.keys().next().value);
+    const job=Promise.resolve().then(()=>context.decodeAudioData(audioSourceBytes(src)));
+    byRate.set(rate,job);
+    job.catch(()=>{if (byRate.get(rate)===job) byRate.delete(rate);});
+  }
+  return byRate.get(rate);
+}
+
+function processedVoice(buffer, input, context) {
+  const effects = normalizeVoiceEffects(input);
+  if (effectFields.every(([id]) => effects[id]===0)) return Promise.resolve(buffer);
+  const key = JSON.stringify([context.sampleRate,...effectFields.map(([id])=>effects[id])]);
+  let variants = processedVoiceBuffers.get(buffer);
+  if (!variants) {
+    variants = new Map();
+    processedVoiceBuffers.set(buffer,variants);
+  }
+  if (!variants.has(key)) {
+    if (variants.size>=4) variants.delete(variants.keys().next().value);
+    const job = Promise.resolve().then(()=>processVoice(buffer,effects,context));
+    variants.set(key,job);
+    job.catch(()=>{ if (variants.get(key)===job) variants.delete(key); });
+  }
+  return variants.get(key);
+}
+
+async function uploadedEntries(project, clips, context, decode) {
+  const from = clips[0]?.start ?? 0;
+  const until = clips.at(-1)?.end ?? 0;
+  const entries = await Promise.all(activeTracks(project).map(async track => {
+    const start = number(track.start,0,3600,0);
+    if (start>=until) return null;
+    try {
+      let buffer = await decode(context,track.src);
+      if (start+buffer.duration<=from) return null;
+      if (track.id==='voice') buffer = await processedVoice(buffer,track.effects,context);
+      return { track,buffer };
+    } catch {
+      throw new Error(`Could not prepare the audio track “${track.name}”. Try opening a compatible audio file.`);
+    }
+  }));
+  return entries.filter(Boolean);
+}
+
+function narrationEntries(dialogue) {
+  return dialogue.tracks.filter(track=>!track.muted&&track.buffer).map(({buffer,...track})=>({buffer,track}));
 }
 
 function audioMime(file) {
@@ -268,6 +334,44 @@ function supportedFormat(withAudio) {
   return options.find(format => MediaRecorder.isTypeSupported(format));
 }
 
+function mp4Format(withAudio) {
+  if (typeof MediaRecorder==='undefined' || typeof HTMLCanvasElement==='undefined' || typeof HTMLCanvasElement.prototype.captureStream!=='function') return undefined;
+  const videoCodecs=['avc1.420028','avc1.4d4028','avc1.640028','avc1.42001f','avc1'];
+  return videoCodecs.map(codec=>`video/mp4;codecs=${codec}${withAudio?',mp4a.40.2':''}`)
+    .find(format=>MediaRecorder.isTypeSupported(format));
+}
+
+export function sceneMp4Supported(project, sceneId) {
+  const clips=videoClips(project).filter(clip=>clip.sceneId===sceneId);
+  const hasAudio=speaking(project,clips)||activeTracks(project).some(track=>number(track.start,0,3600,0)<(clips.at(-1)?.end??0));
+  return Boolean(clips.length&&mp4Format(false)&&(!hasAudio||audioContextClass));
+}
+
+async function checkMp4(blob, withAudio) {
+  const ascii = new TextDecoder();
+  const opening = await blob.slice(0,12).arrayBuffer();
+  if (opening.byteLength<12 || ascii.decode(opening.slice(4,8))!=='ftyp') {
+    throw new Error('The browser did not produce an MP4 file. No video was saved.');
+  }
+  let at=0;
+  while (at+8<=blob.size) {
+    const head=await blob.slice(at,at+16).arrayBuffer();
+    const bytes=new DataView(head);
+    const type=ascii.decode(head.slice(4,8));
+    let size=bytes.getUint32(0);
+    if (size===1 && head.byteLength>=16) size=Number(bytes.getBigUint64(8));
+    else if (!size) size=blob.size-at;
+    if (size<8 || !Number.isSafeInteger(size) || at+size>blob.size) break;
+    if (type==='moov') {
+      const headers=ascii.decode(await blob.slice(at,at+Math.min(size,8*1024*1024)).arrayBuffer());
+      if (headers.includes('avcC') && (!withAudio || headers.includes('mp4a'))) return;
+      break;
+    }
+    at+=size;
+  }
+  throw new Error('The browser did not encode the expected H.264 and audio tracks. No MP4 was saved.');
+}
+
 function audioRecordingFormat() {
   if (typeof MediaRecorder === 'undefined') return undefined;
   return ['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4','audio/webm']
@@ -289,8 +393,8 @@ function recordingBlob(recorder, signal) {
   });
 }
 
-async function renderVideo(project, clips, tracks, cues, context, signal, progress) {
-  const mimeType = supportedFormat(tracks.length > 0);
+async function renderVideo(project, clips, tracks, cues, context, signal, progress, requestedFormat) {
+  const mimeType = requestedFormat || supportedFormat(tracks.length > 0);
   if (!mimeType) throw new Error('This browser does not support exporting this animatic.');
   const frameCache = frameStore(project, 1920);
   const screen = document.createElement('canvas');
@@ -302,7 +406,8 @@ async function renderVideo(project, clips, tracks, cues, context, signal, progre
   const nextFrame = frameCache.warm(clips[1]);
   await Promise.all([firstFrame.promise, nextFrame?.promise]);
   signal.throwIfAborted();
-  const opening = paint(firstFrame, clips[0], 0, cues);
+  const from = clips[0].start;
+  const opening = paint(firstFrame, clips[0], from, cues);
   if (!opening || nextFrame?.error) throw firstFrame.error || nextFrame?.error || new Error('The opening shots could not be drawn.');
   drawFrame(ctx, opening, null, 'cut', 0);
   const captured = screen.captureStream(fps);
@@ -320,16 +425,17 @@ async function renderVideo(project, clips, tracks, cues, context, signal, progre
     abort = stop;
     signal.addEventListener('abort', abort, { once: true });
     const clock = context ? () => context.currentTime : () => performance.now() / 1000;
-    const end = clips.at(-1).end;
+    const duration = clips.at(-1).end-from;
     recorder.start(1000);
     const anchor = clock() + (tracks.length ? 0.025 : 0);
-    if (destination) stopMix = startMix(context, destination, tracks, 0, anchor);
+    if (destination) stopMix = startMix(context, destination, tracks, from, anchor);
     let lastProgress = -1;
     let held = opening;
     function tick() {
       if (recorder.state !== 'recording') return;
       try {
-        const time = Math.max(0, clock() - anchor);
+        const elapsed = Math.max(0, clock() - anchor);
+        const time = from+elapsed;
         const { clip, next, progress: mix, index } = framesAt(clips, time);
         const frame = frameCache.warm(clip);
         const upcoming = frameCache.warm(next);
@@ -339,12 +445,12 @@ async function renderVideo(project, clips, tracks, cues, context, signal, progre
         held = paint(frame, clip, time, cues) || held;
         const nextImage = mix ? paint(upcoming, next, next.start, [], 1) : null;
         drawFrame(ctx, held, nextImage, clip.type, mix);
-        const percent = Math.min(100, Math.floor(time / end * 100));
+        const percent = Math.min(100, Math.floor(elapsed / duration * 100));
         if (percent !== lastProgress) {
           progress(percent);
           lastProgress = percent;
         }
-        if (time >= end) stop();
+        if (elapsed >= duration) stop();
         else timer = setTimeout(tick, 1000 / fps);
       } catch (error) {
         renderError = error;
@@ -361,6 +467,37 @@ async function renderVideo(project, clips, tracks, cues, context, signal, progre
     stopMix();
     for (const track of combined.getTracks()) track.stop();
   }
+}
+
+export async function exportSceneMp4(project, sceneId, { signal = new AbortController().signal,onProgress = () => {} } = {}) {
+  signal.throwIfAborted();
+  const board=structuredClone(project);
+  const clips=videoClips(board).filter(clip=>clip.sceneId===sceneId);
+  if (!clips.length) throw new Error('Choose a scene with at least one shot.');
+  const end=clips.at(-1).end;
+  if (end-clips[0].start>boardLimit) throw new Error('MP4 export supports scenes up to 10 minutes.');
+  const voice=speaking(board,clips);
+  const mayHaveAudio=voice || activeTracks(board).some(track=>number(track.start,0,3600,0)<end);
+  if (!mp4Format(false)) throw new Error('This browser does not provide H.264 MP4 encoding for this scene. The Timeline can export WebM.');
+  if (mayHaveAudio && !audioContextClass) throw new Error('This browser cannot mix audio for MP4 export.');
+  if (voice && !dialogueAudioSupported()) throw new Error('This browser cannot generate the dialogue for MP4 export.');
+  const context=mayHaveAudio ? new audioContextClass() : null;
+  try {
+    if (context?.state==='suspended') await context.resume();
+    const [uploads, dialogue]=await Promise.all([
+      uploadedEntries(board,clips,context,decodeAudio),
+      voice ? prepareDialogue(board,clips,context,{signal}) : noDialogue
+    ]);
+    if (voice&&!dialogue.tracks.length) throw new Error(dialogue.warnings?.[0]||'Voices could not read the dialogue in this scene.');
+    signal.throwIfAborted();
+    const tracks=[...uploads,...narrationEntries(dialogue)];
+    const format=mp4Format(tracks.length>0);
+    if (!format) throw new Error('This browser does not support the H.264 or AAC format needed for this scene.');
+    const result=await renderVideo(board,clips,tracks,dialogue.cues,tracks.length ? context : null,signal,onProgress,format);
+    await checkMp4(result.blob,tracks.length>0);
+    signal.throwIfAborted();
+    return result.blob;
+  } finally { await context?.close().catch(()=>{}); }
 }
 
 function options(items, selected) {
@@ -385,7 +522,10 @@ function timelineInterval(scale, duration) {
     value * scale >= 53 && duration / value <= 380) || 2400;
 }
 
-export function mountVideoEditor(container, { getProject, commit, toast = () => {}, saveFile = downloadFile, initialPanel = 'motion', initialShotId = '' }) {
+export function mountVideoEditor(container, {
+  getProject, commit, toast = () => {}, saveFile = downloadFile,
+  initialPanel = 'motion', initialShotId = '', onCustomAnimation, onSceneExport
+}) {
   const controller = new AbortController();
   const root = document.createElement('section');
   root.className = 'video-editor';
@@ -396,6 +536,7 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
       <div class="video-export">
         <span data-v-export-status role="status"></span>
         <button type="button" class="soft-button video-play-voices" data-v-action="play-voices">${icon('play', 16)} Play with voices</button>
+        ${onSceneExport ? `<button type="button" class="quiet" data-v-action="scene-export">${icon('film',14)} Export scene</button>` : ''}
         <button type="button" class="primary" data-v-action="export">${icon('export', 16)} Export video</button>
       </div>
     </header>
@@ -431,7 +572,6 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
   const screen = get('[data-v-screen]');
   const ctx = screen.getContext('2d', { alpha: false });
   const seek = get('[data-v-seek]');
-  const audioBuffers = new Map();
   let current;
   let clips = [];
   let audioContext;
@@ -450,6 +590,7 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
   let playTicket = 0;
   let refreshNumber = 0;
   let playback;
+  let voicePreview;
   let animation;
   let mic;
   let micRequest = false;
@@ -497,6 +638,8 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     }
     const localSeek = get('[data-v-local]');
     if (localSeek) localSeek.disabled = playButton.disabled;
+    const sceneButton = get('[data-v-action="scene-export"]');
+    if (sceneButton) sceneButton.disabled = playButton.disabled;
     const exportButton = get('[data-v-action="export"]');
     const exportLabel = exporting ? 'Cancel export' : 'Export video';
     exportButton.disabled = Boolean(!clips.length || mic || micRequest || preparingVoices || !supportedFormat(activeTracks(current ?? {}).length > 0 || speaking(current, clips)));
@@ -528,7 +671,10 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
         <label>Layer movement<select data-v-edit="layer-motion">${options(layerMotionChoices, layerMotion)}</select></label>
         ${layerMotion==='none' ? '' : `<label>Layer intensity (%)<input type="number" min="0" max="100" step="5" value="${Math.round(number(layer.motion?.strength,0,1,.5)*100)}" data-v-edit="layer-strength"></label>`}` : ''}
       </div>
-      <div class="video-panel-actions"><button type="button" class="soft-button" data-v-action="quick-motion">${icon('play',14)} Apply and preview motion</button></div>`;
+      <div class="video-panel-actions">
+        <button type="button" class="soft-button" data-v-action="quick-motion">${icon('play',14)} Apply and preview motion</button>
+        ${onCustomAnimation ? `<button type="button" class="soft-button" data-v-action="custom-motion">${icon('edit',14)} Custom animation</button>` : ''}
+      </div>`;
     const dialogueFields = `
       <label class="video-checkbox"><input type="checkbox" data-v-edit="speak-dialogue"${current.video?.speakDialogue ? ' checked' : ''}> Speak dialogue in this video</label>
       <div class="video-fields">
@@ -588,7 +734,9 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
       const busy = loadingAudio.has(id) || Boolean(mic || micRequest || exporting);
       const selected = track && typeof track.src === 'string';
       const selectedName = selected ? `<p class="video-audio-name" title="${escapeHtml(track.name)}">${escapeHtml(track.name)}</p>` : '';
-      const statusLabel = micRequest ? 'Waiting for microphone…' : mic ? 'Stop recording' : selected && id === 'voice' ? 'Record new take' : 'Record voice';
+      const voiceEffects = id==='voice' && selected ? normalizeVoiceEffects(track.effects) : null;
+      const disable = busy ? ' disabled' : '';
+      const statusLabel = micRequest ? 'Waiting for microphone…' : mic ? (mic.recorder.state==='inactive' ? 'Saving take…' : 'Stop recording') : selected && id === 'voice' ? 'Record new take' : 'Record voice';
       return `<div class="video-audio-track">
         <div class="video-audio-line">
           <h2>${escapeHtml(label)}</h2>
@@ -604,6 +752,11 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
           <label>Starts at (s) <input type="number" min="0" max="3600" step=".1" data-v-audio-edit="start" data-v-track="${id}" value="${number(track.start, 0, 3600, 0)}"${busy ? ' disabled' : ''}></label>
           <label class="video-muted"><input type="checkbox" data-v-audio-edit="muted" data-v-track="${id}"${track.muted ? ' checked' : ''}${busy ? ' disabled' : ''}> Mute</label>
         </div>` : ''}
+        ${voiceEffects ? `<fieldset class="video-voice-effects"><legend>Recorded voice effects</legend>
+          <div class="video-voice-preset"><label>Preset <select data-v-voice-effect="preset"${disable}>${options(voicePresets,voiceEffects.preset)}</select></label>
+          <button type="button" class="soft-button" data-v-action="preview-voice"${disable}>${icon(voicePreview?'pause':'play',14)} ${voicePreview?'Stop voice preview':'Preview voice'}</button></div>
+          <div class="video-voice-params">${effectFields.map(([key,title,min,max])=>`<label><span>${title} <output data-v-effect-value="${key}">${voiceEffects[key]}</output></span><input type="range" min="${min}" max="${max}" step=".5" data-v-voice-effect="${key}" aria-label="${title}" value="${voiceEffects[key]}"${disable}></label>`).join('')}</div>
+        </fieldset>` : ''}
         ${id === 'voice' && mic ? '<p class="video-mic-status" role="status">Recording with silent picture preview</p>' : ''}
       </div>`;
     }).join('');
@@ -683,6 +836,7 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     cancelAnimationFrame(animation);
     playback?.stopMix();
     playback = undefined;
+    stopVoicePreview();
     if (preparingVoices) {
       preparingVoices = false;
       message = '';
@@ -697,15 +851,49 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     return audioContext;
   }
 
-  function decode(context, src) {
-    let job = audioBuffers.get(src);
-    if (!job) {
-      if (audioBuffers.size >= 4) audioBuffers.delete(audioBuffers.keys().next().value);
-      job = Promise.resolve().then(() => context.decodeAudioData(audioSourceBytes(src)));
-      audioBuffers.set(src, job);
-      job.catch(() => audioBuffers.delete(src));
+  function syncVoicePreview() {
+    const button=get('[data-v-action="preview-voice"]');
+    if (button) button.innerHTML=`${icon(voicePreview?'pause':'play',14)} ${voicePreview?'Stop voice preview':'Preview voice'}`;
+  }
+
+  function stopVoicePreview() {
+    if (!voicePreview) return;
+    const audition=voicePreview;
+    voicePreview=undefined;
+    audition.release?.();
+    syncVoicePreview();
+  }
+
+  async function auditionVoice() {
+    if (voicePreview) {stopVoicePreview();return;}
+    const track=current?.video?.voice;
+    if (!track?.src) return;
+    pause();
+    const audition={};
+    voicePreview=audition;
+    syncVoicePreview();
+    try {
+      const context=await soundContext();
+      const buffer=await processedVoice(await decodeAudio(context,track.src),track.effects,context);
+      if (voicePreview!==audition||destroyed) return;
+      const level=context.createGain();
+      level.gain.value=number(track.volume,0,1,1);
+      const source=context.createBufferSource();
+      source.buffer=buffer;
+      source.connect(level).connect(context.destination);
+      audition.release=()=>{
+        try {source.stop();} catch {}
+        source.disconnect();
+        level.disconnect();
+      };
+      source.onended=()=>{if (voicePreview===audition) stopVoicePreview();};
+      source.start();
+    } catch {
+      if (voicePreview===audition) {
+        stopVoicePreview();
+        notify('The recorded voice could not be played.');
+      }
     }
-    return job;
   }
 
   function voicesFor(project, cutList, context) {
@@ -731,16 +919,9 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     const withDialogue = speaking(project, cutList);
     if (!tracks.length && !withDialogue) return { context: null, entries: [], cues: [] };
     const context = await soundContext();
-    const uploaded = Promise.all(tracks.map(async track => {
-      try {
-        return { track, buffer: await decode(context, track.src) };
-      } catch {
-        throw new Error(`Could not open the audio track “${track.name}”. Replace it with a file this browser can play.`);
-      }
-    }));
+    const uploaded = uploadedEntries(project,cutList,context,decodeAudio);
     const [entries, dialogue] = await Promise.all([uploaded, voicesFor(project, cutList, context)]);
-    const narration = dialogue.tracks.filter(track=>!track.muted&&track.buffer).map(({buffer,...track})=>({buffer,track}));
-    return { context, entries:[...entries,...narration], cues:dialogue.cues };
+    return { context, entries:[...entries,...narrationEntries(dialogue)], cues:dialogue.cues };
   }
 
   async function play({ silent = false, clipId = '', requireAudio = false } = {}) {
@@ -829,7 +1010,8 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     const active = document.activeElement;
     const edit = root.contains(active) ? active.dataset : null;
     const restoreFocus = edit?.vEdit ? `[data-v-edit="${CSS.escape(edit.vEdit)}"]`
-      : edit?.vAudioEdit ? `[data-v-audio-edit="${CSS.escape(edit.vAudioEdit)}"][data-v-track="${CSS.escape(edit.vTrack)}"]` : '';
+      : edit?.vAudioEdit ? `[data-v-audio-edit="${CSS.escape(edit.vAudioEdit)}"][data-v-track="${CSS.escape(edit.vTrack)}"]`
+      : edit?.vVoiceEffect ? `[data-v-voice-effect="${CSS.escape(edit.vVoiceEffect)}"]` : '';
     const sameProject = current?.id === project.id;
     if (!sameProject) {
       pause();
@@ -964,6 +1146,22 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     });
   }
 
+  function updateVoiceEffect(key,value) {
+    if (key!=='preset'&&!effectFields.some(([id])=>id===key)) return;
+    pause();
+    change(project=>{
+      const track=project.video?.voice;
+      if (!track) return;
+      const existing=normalizeVoiceEffects(track.effects);
+      if (key==='preset') {
+        track.effects=value==='custom' ? {...existing,preset:'custom'} : voicePreset(value);
+      } else {
+        const [, , min,max]=effectFields.find(([id])=>id===key);
+        track.effects=normalizeVoiceEffects({...existing,preset:'custom',[key]:number(value,min,max,existing[key])});
+      }
+    });
+  }
+
   async function attachAudio(id, file, at) {
     if (!file || !current || destroyed) return;
     const openedProject = current.id;
@@ -978,14 +1176,15 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
       if (!audioContextClass) throw new Error('This browser does not support animatic audio.');
       audioContext ??= new audioContextClass();
       const src = await dataUrl(new Blob([file], { type: mime }));
-      await decode(audioContext, src);
+      await decodeAudio(audioContext, src);
       if (destroyed || current?.id !== openedProject) return;
       const existing = current.video?.[id];
       updateAudio(id, 'file', {
         name: file.name || 'Recorded voice-over', src,
         start: at ?? Number(existing?.start || 0),
         volume: existing?.volume ?? (id === 'music' ? 0.4 : 1),
-        muted: false
+        muted: false,
+        ...(id==='voice' ? {effects:normalizeVoiceEffects(existing?.effects)} : {})
       });
       notify(id === 'music' ? 'Music added' : 'Voice-over added');
     } catch {
@@ -998,7 +1197,10 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
 
   async function microphone() {
     if (mic) {
-      if (mic.recorder.state === 'recording') mic.recorder.stop();
+      if (mic.recorder.state === 'recording') {
+        mic.recorder.stop();
+        renderAudio();
+      }
       return;
     }
     if (micRequest || destroyed || !clips.length || exporting) return;
@@ -1020,9 +1222,9 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
       session = { recorder, discard: false, stream };
       mic = session;
       micRequest = false;
-      renderAudio();
       const take = recordingBlob(recorder);
       recorder.start(500);
+      renderAudio();
       timeLimit = setTimeout(() => {
         if (recorder.state === 'recording') recorder.stop();
       }, boardLimit * 1000);
@@ -1139,6 +1341,15 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
     if (action === 'prepare-voices') void generateVoices();
     if (action === 'listen-shot') { enableSpeech(); void play({clipId:focusedClip()?.id,requireAudio:true}); }
     if (action === 'quick-motion') animateShot();
+    if (action === 'custom-motion' && focusedClip()) {
+      pause();
+      const clip=focusedClip();
+      onCustomAnimation?.({shotId:clip.id,layerId:focusedLayer(clip)?.id});
+    }
+    if (action === 'scene-export' && focusedClip()) {
+      pause();
+      onSceneExport?.(focusedClip().id);
+    }
     if (action === 'inspector') {
       inspectorMode=id;
       renderInspector();
@@ -1152,11 +1363,17 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
       get(`[data-v-file="${track}"]`).click();
     }
     if (action === 'remove-audio') updateAudio(track, 'file', null);
+    if (action === 'preview-voice') void auditionVoice();
     if (action === 'record') void microphone();
     if (action === 'export') void exportVideo();
   }, { signal });
 
   root.addEventListener('input', event => {
+    const effect=event.target.dataset.vVoiceEffect;
+    if (effect && event.target.type==='range') {
+      const value=get(`[data-v-effect-value="${effect}"]`);
+      if (value) value.textContent=event.target.value;
+    }
     if (event.target === seek) {
       pause();
       transportPaint(seek.valueAsNumber, true);
@@ -1171,9 +1388,10 @@ export function mountVideoEditor(container, { getProject, commit, toast = () => 
 
   root.addEventListener('change', event => {
     const field = event.target;
-    const { vEdit, vAudioEdit, vTrack, vFile } = field.dataset;
+    const { vEdit, vAudioEdit, vTrack, vFile, vVoiceEffect } = field.dataset;
     if (vEdit) updateClip(vEdit, field.type==='checkbox' ? field.checked : field.value);
     if (vAudioEdit) updateAudio(vTrack, vAudioEdit, vAudioEdit === 'muted' ? field.checked : field.value);
+    if (vVoiceEffect) updateVoiceEffect(vVoiceEffect,field.value);
     if (vFile) {
       const file = field.files[0];
       field.value = '';

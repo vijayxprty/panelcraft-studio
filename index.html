@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="./studio.css">
   <link rel="stylesheet" href="./timeline.css">
   <link rel="stylesheet" href="./collaboration.css">
+  <link rel="stylesheet" href="./custom-animation.css">
   <script type="module" src="./studio.js"></script>
 </head>
 <body>
@@ -62,7 +63,7 @@
         </div>
         <section class="timeline" aria-labelledby="timeline-title">
           <header class="timeline-header"><div class="timeline-label"><span data-icon="film"></span><h2 id="timeline-title">Storyboard</h2><span class="small-meta" id="timeline-meta"></span></div>
-          <div class="timeline-actions"><button class="quiet" data-action="new-scene"><span data-icon="plus"></span>Scene</button><button class="soft-button" data-action="new-shot"><span data-icon="plus"></span>Shot</button></div></header>
+          <div class="timeline-actions"><button class="quiet scene-export-entry" data-action="scene-export" aria-label="Export scene" title="Export scene"><span data-icon="export"></span><span class="scene-export-label">Export scene</span></button><button class="quiet" data-action="new-scene"><span data-icon="plus"></span>Scene</button><button class="soft-button" data-action="new-shot"><span data-icon="plus"></span>Shot</button></div></header>
           <div class="timeline-track" id="timeline-track"></div>
         </section>
       </section>
@@ -79,6 +80,7 @@
   <dialog id="dialog" class="dialog"></dialog>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <input type="file" id="font-upload" accept=".woff2,font/woff2" hidden>
+  <input type="file" id="custom-asset-upload" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp" hidden>
   <input type="file" id="upload" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
   <input type="file" id="import-board" accept=".json,application/json" hidden>
   <input type="file" id="import-script" accept=".txt,.fountain,.fdx,.docx,text/plain,application/xml,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden>

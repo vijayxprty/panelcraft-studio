@@ -86,7 +86,10 @@ export function draftScenes(project,{replace=false}={}) {
   let index=0;
   for (const scene of project.scenes) for (const shot of scene.shots) {
     const planned=planComposition(project,scene,shot,index++);
-    if (replace || shot.background==='blank') shot.background=planned.background;
+    if (replace || (!shot.backgroundAsset && shot.background==='blank')) {
+      shot.background=planned.background;
+      if (replace) {shot.backgroundAsset=undefined;shot.backgroundFit=undefined;}
+    }
     if (replace || !shot.layers.length) shot.layers=planned.layers;
   }
   return project;

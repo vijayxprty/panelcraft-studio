@@ -18,12 +18,17 @@ function loadReviewStyles() {
 }
 
 function visibleProject(project) {
+  const mediaIds=new Set(project.scenes.flatMap(scene=>scene.shots.flatMap(shot=>[
+    shot.backgroundAsset,...shot.layers.filter(layer=>layer.type==='character'&&!layer.hidden).map(layer=>layer.asset)
+  ])));
   return validateProject({
     id: project.id,
     title: project.title,
     width: project.width,
     height: project.height,
     look: project.look,
+    media: (project.media || []).filter(asset=>mediaIds.has(asset.id)).map(({mouthSrc,thumb,...asset})=>
+      ({...asset,name:asset.kind==='background'?'Background':'Character'})),
     bible: {cover:project.bible?.cover,color:project.bible?.color},
     fonts: (project.fonts || []).filter(font=>project.scenes.some(scene=>scene.shots.some(shot=>shot.layers.some(layer=>!layer.hidden && layer.font===font.id)))),
     scenes: project.scenes.map(scene => ({

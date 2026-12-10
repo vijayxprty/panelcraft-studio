@@ -2,6 +2,7 @@ import { backgrounds } from './backgrounds.js';
 import { characters, props } from './cast.js';
 import { assetSvg, escapeHtml as esc, icon } from './renderer.js';
 import { blocksFor, blockTypes } from './screenplay.js';
+import { findCustomAsset } from './custom-assets.js';
 
 const blockLabels = {cue:'Character cue',dialogue:'Dialogue',action:'Action',parenthetical:'Parenthetical',transition:'Transition',caption:'Caption',note:'Note',lyrics:'Lyrics'};
 
@@ -35,15 +36,15 @@ export function projectElements(project) {
   const map=new Map();
   const track=(kind,asset,name,options,shot)=>{
     const key=`${kind}-${asset}`;
-    const selected=kind==='character'?people.get(asset):kind==='background'?places.get(asset):objects.get(asset);
+    const selected=findCustomAsset(project,asset,kind) || (kind==='character'?people.get(asset):kind==='background'?places.get(asset):objects.get(asset));
     if (!selected) return;
     if (!map.has(key)) {
-      map.set(key,{key,kind,asset,name:name||selected.name,options,art:kind==='character'&&options?'':selected.art,shots:new Set()});
+      map.set(key,{...selected,key,kind,asset,name:name||selected.name,options,art:kind==='character'&&options?'':selected.art,shots:new Set()});
     }
     if (shot) map.get(key).shots.add(shot);
   };
   for (const scene of project.scenes) for (const shot of scene.shots) {
-    if (shot.background!=='blank') track('background',shot.background,'',null,shot.id);
+    if (shot.backgroundAsset || shot.background!=='blank') track('background',shot.backgroundAsset || shot.background,'',null,shot.id);
     for (const layer of shot.layers) {
       if (!layer.hidden && ['character','prop'].includes(layer.type)) track(layer.type,layer.asset,layer.name,layer.options,shot.id);
     }
@@ -57,7 +58,8 @@ export function bibleWorkspace(project) {
   const elements=projectElements(project);
   const settings=['#26203d','#422639','#213844','#204039','#503c23'];
   const color=settings.includes(bible.color)?bible.color:'#26203d';
-  const backdrop=backgrounds.find(item=>item.id===(bible.cover || project.scenes[0]?.shots[0]?.background));
+  const opening=project.scenes[0]?.shots[0];
+  const backdrop=(bible.cover ? null : findCustomAsset(project,opening?.backgroundAsset,'background')) || backgrounds.find(item=>item.id===(bible.cover || opening?.background));
   return `<header class="page-header"><h1>Story bible</h1><div class="button-row">${button('reuse-elements','Reuse art','collection')}${button('cover-settings','Edit cover','edit','','soft-button')}</div></header>
   <div class="bible-cover" style="background:${color}">${backdrop?`<div class="bible-cover-art">${assetSvg(backdrop,'background')}</div>`:''}
     <div><h2>${esc(project.title)}</h2>${project.scriptMeta?.author?`<p>By ${esc(project.scriptMeta.author)}</p>`:''}</div></div>

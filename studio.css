@@ -50,7 +50,7 @@ h1,h2,h3,p{margin:0}
 .timeline-entry[aria-pressed="true"]{background:#6743ac;color:#fff}
 .timeline-entry svg{width:16px;height:16px}
 @media(max-width:540px){.timeline-entry{min-height:31px;padding-inline:8px;gap:4px;font-size:11px}.timeline-entry svg{width:14px;height:14px}}
-.edit-view{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) 197px}
+.edit-view{min-height:0;min-width:0;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 197px}
 .workspace-stage{display:grid;grid-template-rows:auto minmax(150px,1fr) auto;gap:13px;overflow:hidden;padding:18px 26px 12px;background-color:#eae6f1;background-image:radial-gradient(#9c8ab545 1px,transparent 1px);background-size:16px 16px}
 .stage-heading{display:grid;align-content:start;gap:2px;justify-items:start}
 .shot-kicker{font-size:11px;letter-spacing:.03em;color:#6c5886;font-weight:750;display:flex;gap:8px;align-items:center}
@@ -79,7 +79,7 @@ h1,h2,h3,p{margin:0}
 .zoom{background:#fdfbff;border:1px solid #e8dff1;gap:2px;padding:1px 4px;border-radius:7px}
 .zoom-label{font-size:11px;font-weight:780;height:26px;min-width:39px;padding:0 4px}
 .zoom-divider{height:16px;width:1px;background:#e9e0f1;margin:0 2px}
-.timeline{min-height:0;background:#fff;border-top:1px solid #dfd6eb;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.timeline{min-height:0;min-width:0;background:#fff;border-top:1px solid #dfd6eb;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
 .timeline-header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 18px 7px 24px;border-bottom:1px solid #f0eaf5}
 .timeline-label,.timeline-actions{display:flex;align-items:center;gap:8px}
 .timeline-label>span:first-child{color:#7654ad}
@@ -271,3 +271,4 @@ kbd{background:#f4effa;border:1px solid #e7ddef;border-radius:4px;padding:1px 5p
 @media(max-width:1090px){.masthead{gap:12px}.mode-button{padding-inline:7px}}
 @media(max-width:790px){.wide-mode{grid-template-rows:auto}.wide-mode .toolrail{grid-row:1}.mode-switch{flex:1 1 auto}.workspace-header>*:last-child{flex-shrink:0}.live-button span:last-child,.share-button span:last-child{display:none}.live-button,.share-button{min-width:28px;padding-inline:5px}.bible-cover{padding:15px;min-height:152px}.bible-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,125px),1fr))}.asset-favorite{opacity:1}.page-header{flex-wrap:wrap}}
 @media(max-width:415px){.masthead .share-button{display:inline-flex}.masthead .live-button{display:none}.script-block--cue,.script-block--dialogue,.script-block--parenthetical,.script-block--lyrics{margin-inline:5%}}
+@media(max-width:540px){.scene-export-label{display:none}.scene-export-entry{padding-inline:6px}}

@@ -8,6 +8,7 @@ import { bibleWorkspace, scriptWorkspace, projectElements } from './workspace.js
 import { draftScenes, draftFromIdea, onDeviceDraft, planComposition } from './drafting.js';
 import { makePortfolio, openReviewOptions, renderSharedReview } from './review.js';
 import { readFont, installFonts } from './font-library.js';
+import { customMediaLimits, findCustomAsset, readCustomAsset } from './custom-assets.js';
 
 const $ = (id) => document.getElementById(id);
 const clone = (value) => structuredClone(value);
@@ -51,7 +52,7 @@ const workspace = document.querySelector('.studio-layout');
 let saveTimer, toastTimer, interaction, dragShot, videoExport, shelfSignature = '';
 let saveQueue = Promise.resolve();
 const timelineCache = new Map();
-let videoMount, requestedVideo, pendingScript, collaboration, roomReadOnly=false, reuseItems=[];
+let videoMount, requestedVideo, pendingScript, collaboration, roomReadOnly=false, reuseItems=[], customUploadRequest;
 const guestRooms=new Map();
 const favorites = new Set(readFavorites());
 
@@ -267,21 +268,51 @@ function renderAlternate() {
     if (requestedVideo) return;
     view.innerHTML='<p class="empty">Opening the video timeline…</p>';
     requestedVideo=import('./timeline.js').then(({mountVideoEditor})=>{
-      if (state.mode==='video') videoMount=mountVideoEditor(view,{getProject:project,commit,toast,saveFile,initialShotId:state.shotId,initialPanel:state.videoPanel});
+      if (state.mode==='video') videoMount=mountVideoEditor(view,{getProject:project,commit,toast,saveFile,initialShotId:state.shotId,initialPanel:state.videoPanel,
+        onCustomAnimation:({shotId,layerId})=>showCustomAnimation(shotId,layerId),onSceneExport:(shotId)=>showSceneExport(locateShot(shotId)?.scene.id,shotId)});
     }).catch(()=>{if (state.mode==='video') view.innerHTML='<p class="empty">The video timeline could not open. Reload to try again.</p>';}).finally(()=>{requestedVideo=null;});
   }
 }
 function lists(kind) {
+  const sources=[project(),...state.projects.filter(item=>item!==project())];
+  const custom=new Map();
+  if (kind==='background' || kind==='character') for (const source of sources) {
+    for (const item of source.media || []) if (item.kind===kind && !custom.has(item.id)) {
+      custom.set(item.id,{...item,category:source===project()?'Project uploads':'Other project uploads',tags:`uploaded custom ${source.title}`});
+    }
+  }
   switch(kind) {
     case 'character': {
-      const saved=state.projects.flatMap(item=>(item.cast || []).map(cast=>({...cast,category:item===project()?'Saved cast':'Other storyboards',tags:`saved cast ${item.title}`})));
-      return [...saved,...characters];
+      const saved=sources.flatMap(item=>(item.cast || []).map(cast=>({...custom.get(cast.asset),...cast,category:item===project()?'Saved cast':'Other storyboards',tags:`saved cast ${item.title}`})));
+      return [...custom.values(),...saved,...characters];
     }
-    case 'background': return backgrounds;
+    case 'background': return [...custom.values(),...backgrounds];
     case 'prop': return props;
     case 'kit': return kits;
     default: return [];
   }
+}
+
+function getMedia(id,kind) {
+  return findCustomAsset(project(),id,kind) || state.projects.map(board=>findCustomAsset(board,id,kind)).find(Boolean);
+}
+
+function canStoreMedia(media, incoming) {
+  const retained=media.filter(item=>!incoming.some(asset=>asset.id===item.id));
+  const items=[...retained,...incoming];
+  const cost=items.reduce((sum,asset)=>sum+asset.src.length+(asset.mouthSrc?.length || 0)+(asset.thumb?.length || 0),0);
+  if (items.length > customMediaLimits.maxAssets || cost>customMediaLimits.maxEncodedLength) {
+    toast('This storyboard’s uploaded art storage is full. Use smaller images or a separate project.');
+    return false;
+  }
+  return true;
+}
+
+function storeMedia(item) {
+  const media=project().media ||= [];
+  const index=media.findIndex(asset=>asset.id===item.id);
+  if (index===-1) media.push(clone(item));
+  else media[index]=clone(item);
 }
 function shelfItems() {
   const kind=state.assetKind;
@@ -309,7 +340,7 @@ function renderAssetContent() {
     return;
   }
   $('shelf-content').innerHTML=`<div class="asset-grid">${matches.map(asset=>{
-    const selected=kind==='background' && current().shot.background===asset.id;
+    const selected=kind==='background' && (current().shot.backgroundAsset || current().shot.background)===asset.id;
     const art=kind==='kit' ? assetSvg(backgrounds.find(bg=>bg.id===asset.background) || backgrounds[0],'background') : assetSvg(asset,kind);
     const favorite=favorites.has(asset.id);
     return `<div class="asset-shell"><button type="button" title="${esc(kind==='background'?`Set backdrop: ${asset.name}`:`Add ${asset.name}`)}" class="asset-card${selected?' selected':''}" data-action="add-art" data-id="${esc(asset.id)}">
@@ -320,6 +351,7 @@ function inspector() {
   const shot=current().shot;
   const layer=getLayer();
   const selected=chosenLayers();
+  const backdrop=shot.backgroundAsset && getMedia(shot.backgroundAsset,'background');
   let properties='';
   if (selected.length>1) {
     properties=`<div class="properties"><h3>${selected.length} layers selected</h3><div class="button-row">${btn('group-layers','Group','layers')}${btn('ungroup-layers','Ungroup','board')}${btn('clone-layer','Duplicate','clone')}${btn('delete-layer','Delete','trash')}</div>
@@ -333,11 +365,12 @@ function inspector() {
     };
     const number=(title,key,value,extra='')=>inputField(title,key,value,'number',`${extra} ${attr(key)}`);
     const textStyles=selectField('Typeface','font',layer.font || 'sans',[['sans','Sans serif'],['serif','Serif'],['mono','Monospace'],['rounded','Rounded'],...(project().fonts || []).map(font=>[font.id,font.name])],attr('font'))+btn('font-upload','Upload font','upload');
+    const customCharacter=layer.type==='character' && getMedia(layer.asset,'character');
     const species=characters.find(character=>character.id===layer.asset)?.kind;
-    const characterFields=Object.entries(characterOptionLists).filter(([key])=>species!=='creature' || ['pose','expression'].includes(key)).map(([key,choices])=>
+    const characterFields=customCharacter?'':Object.entries(characterOptionLists).filter(([key])=>species!=='creature' || ['pose','expression'].includes(key)).map(([key,choices])=>
       selectField(characterOptionLabels[key],key,layer.options?.[key] || choices[0],choices,attr(key))).join('');
     const typeFields = {
-      character:characterFields+(species==='creature'?'':colorField('Skin tone','skin','#b87964')+colorField('Clothing','outfit','#bf8a39')+colorField('Hair','hair','#302235')),
+      character:characterFields+(species==='creature'||customCharacter?'':colorField('Skin tone','skin','#b87964')+colorField('Clothing','outfit','#bf8a39')+colorField('Hair','hair','#302235')),
       text:longField('Text','text',layer.text,attr('text')) + number('Text size','fontSize',layer.fontSize,'min="6" max="160"')+colorField('Text color','color','#29213e')+textStyles+selectField('Alignment','align',layer.align || 'left',['left','center','right'],attr('align')),
       bubble:longField('Dialogue','text',layer.text,attr('text'))+selectField('Style','style',layer.style,['speech','thought','caption'],attr('style'))+number('Text size','fontSize',layer.fontSize,'min="6" max="160"')+colorField('Fill','fill','#fff7ef')+colorField('Text color','color','#29213e')+textStyles,
       image:number('Brightness %','brightness',layer.brightness ?? 100,'min="20" max="200"')+number('Exposure','exposure',layer.exposure ?? 0,'min="-100" max="100"')+number('Contrast %','contrast',layer.contrast ?? 100,'min="0" max="200"')+number('Saturation %','saturation',layer.saturation ?? 100,'min="0" max="200"')+number('Crop zoom %','crop',layer.crop ?? 100,'min="100" max="300"')+number('Crop X','cropX',layer.cropX ?? 0,'min="-100" max="100"')+number('Crop Y','cropY',layer.cropY ?? 0,'min="-100" max="100"')+selectField('Black and white','grayscale',layer.grayscale?'on':'off',['off','on'],attr('grayscale')),
@@ -352,9 +385,11 @@ function inspector() {
       ${number('Angle','rotation',round(layer.rotation||0),'step="1"')}${number('Opacity %','opacity',Math.round((layer.opacity ?? 1)*100),'min="0" max="100"')}
       </div><div class="button-row">${ib('layer-up','Raise layer','arrowUp')}${ib('layer-down','Lower layer','arrowDown')}${ib('flip-layer','Flip horizontally','flip')}${ib('clone-layer','Duplicate layer','clone')}${layer.type==='character'?btn('save-cast','Save to cast','star','soft-button'):''}</div>
       ${layer.type==='image'&&!layer.locked?`<div class="button-row">${btn('mask-mode',state.tool==='mask'?'Finish erasing':'Erase image area','pen','soft-button')}${layer.erasures?.length?btn('clear-mask','Restore erased areas','undo'):''}</div>${state.tool==='mask'?'<p class="small-meta">Drag over the selected image to erase.</p>':''}`:''}
-      <div class="button-row">${layer.type==='bubble'?btn('speak-bubble','Speak in Timeline','play','soft-button'):''}${btn('open-video-export','Animate in Timeline','film')}</div></div>`;
+      <div class="button-row">${layer.type==='bubble'?btn('speak-bubble','Speak in Timeline','play','soft-button'):''}${btn('custom-animation','Custom animation','film','soft-button')}</div>
+      ${customCharacter?`<div class="button-row">${btn('upload-mouth',customCharacter.mouthSrc?'Replace open-mouth image':'Upload open-mouth image','upload')}${customCharacter.mouthSrc?btn('remove-mouth','Remove mouth image','trash'):''}</div><p class="small-meta">A matching open-mouth image lets this character change expression while speaking.</p>`:''}</div>`;
   } else {
-    properties=`<div class="properties"><div class="panel-head"><h3>Backdrop</h3>${shot.background!=='blank'?ib('clear-background','Remove backdrop artwork','trash'):''}</div>
+    properties=`<div class="properties"><div class="panel-head"><h3>Backdrop</h3>${shot.background!=='blank'||backdrop?ib('clear-background','Remove backdrop artwork','trash'):''}</div>
+      ${btn('upload-background','Upload background','upload','soft-button')}${backdrop?selectField('Image fit','background-fit',shot.backgroundFit || backdrop.fit || 'cover',[['cover','Fill canvas'],['contain','Show whole image']],'data-background-fit'):''}
       <div class="alt-color">${colorSwatches.map(color=>`<button type="button" title="Set background ${color}" aria-label="Set background ${color}" class="swatch" data-action="background-color" data-id="${color}" style="background:${color}"></button>`).join('')}</div>
       ${inputField('Custom color','canvas-color',shot.color,'color','data-canvas-color')}${selectField('Shot look','shot-look',shot.look || '',[['','Use project look'],...looks],'data-shot-look')}${btn('reuse-elements','Reuse from projects','collection')}</div>`;
   }
@@ -374,13 +409,14 @@ function renderShelf() {
     shelfSignature='';
     return;
   }
-  const signature=JSON.stringify([kind,state.query,state.category,kind==='background' ? current().shot.background : null,kind==='character'?state.projects.map(item=>item.cast):null,state.pen,state.penSize,state.favoritesOnly]);
+  const signature=JSON.stringify([kind,state.query,state.category,kind==='background' ? current().shot.backgroundAsset || current().shot.background : null,kind==='character'?state.projects.map(item=>item.cast):null,['character','background'].includes(kind)?state.projects.map(item=>[item.id,item.media?.map(asset=>asset.id)]):null,state.pen,state.penSize,state.favoritesOnly]);
   if (signature===shelfSignature) return;
   const assetsInKind=lists(kind);
   const categories=[...new Set(assetsInKind.map(asset=>asset.category))].sort();
   const controls=['pen','shape'].includes(kind) ? '' : `<label class="search-wrap">${icon('search',16)}<input id="asset-query" aria-label="Search illustrations" type="search" placeholder="Search illustrations…" value="${esc(state.query)}"></label>`;
   $('shelf-controls').innerHTML=`<div class="shelf-controls">${controls}
     <div class="asset-tabs" aria-label="Asset types">${assetTabs.map(([id,title])=>btn('asset-tab',title,null,`asset-tab${kind===id?' active':''}`,`data-id="${id}" aria-pressed="${kind===id}"`)).join('')}</div>
+    ${kind==='background'?btn('upload-background','Upload background','upload','soft-button'):kind==='character'?btn('upload-character','Upload character','upload','soft-button'):''}
     ${assetsInKind.length ? `<div class="category-row"><select class="category-select" id="asset-category" aria-label="Filter by collection"><option value="">All collections</option>${categories.map(category=>`<option${category===state.category?' selected':''}>${esc(category)}</option>`).join('')}</select><span id="asset-count"></span>${btn('favorite-filter','', 'star',`icon-button${state.favoritesOnly?' active':''}`,`title="Favorite assets" aria-label="Favorite assets" aria-pressed="${state.favoritesOnly}"`)}</div>`:''}</div>`;
   renderAssetContent();
   if (!shelfSignature || !shelfSignature.startsWith(`["${kind}"`)) content.scrollTop=0;
@@ -415,8 +451,10 @@ function makeLayer(type,assetId='') {
   const layer={id:uid(),type,name:asset?.name || {bubble:'Dialogue',text:'Text',image:'Image',shape:'Shape',drawing:'Drawing'}[type] || 'Layer',
     x:w*.5,y:h*.55,width:Math.min(w*.24,h*.4),height:h*.32,rotation:0,opacity:1,hidden:false,locked:false};
   if (type==='character') {
-    layer.height=h*.68;
-    layer.width=layer.height*220/340;
+    const uploaded=getMedia(asset?.asset || assetId,'character');
+    const aspect=uploaded?uploaded.width/uploaded.height:220/340;
+    layer.height=Math.min(h*.68,w*.72/aspect);
+    layer.width=layer.height*aspect;
     layer.y=h-layer.height*.52;
     layer.asset=asset?.asset || assetId;
     layer.options=clone(asset?.options || {});
@@ -433,7 +471,15 @@ function makeLayer(type,assetId='') {
 }
 function addAsset(type, asset, data={}) {
   if (type==='background') {
-    if (current().shot.background!==asset) commit(()=>{ current().shot.background=asset; });
+    const custom=getMedia(asset,'background');
+    if (custom && !canStoreMedia(project().media || [],[custom])) return;
+    const shot=current().shot;
+    if ((shot.backgroundAsset || shot.background)!==asset) commit(()=>{
+      if (custom && !findCustomAsset(project(),asset,'background')) storeMedia(custom);
+      shot.background=custom?'blank':asset;
+      shot.backgroundAsset=custom?.id;
+      shot.backgroundFit=undefined;
+    });
     return;
   }
   if (type==='kit') {
@@ -443,7 +489,10 @@ function addAsset(type, asset, data={}) {
     return;
   }
   const layer={...makeLayer(type,asset),...data};
+  const custom=type==='character'?getMedia(layer.asset,'character'):null;
+  if (custom && !canStoreMedia(project().media || [],[custom])) return;
   commit(()=>{
+    if (custom && !findCustomAsset(project(),custom.id,'character')) storeMedia(custom);
     current().shot.layers.push(layer);
     state.selection.clear();
     state.layerId=layer.id;
@@ -457,6 +506,8 @@ function applyKit(kit) {
   commit(()=>{
     const {shot}=current(), {width,height}=project();
     shot.background=kit.background;
+    shot.backgroundAsset=undefined;
+    shot.backgroundFit=undefined;
     for (const [type,asset,x,y] of kit.assets) {
       shot.layers.push({...makeLayer(type,asset),x:x*width,y:y*height});
     }
@@ -494,7 +545,11 @@ function pasteLayers(source) {
     if (layer.group && !groups.has(layer.group)) groups.set(layer.group,uid());
     return {...clone(layer),id:uid(),group:groups.get(layer.group)||'',x:layer.x+18,y:layer.y+18,locked:false};
   });
+  const media=new Map(additions.filter(layer=>layer.type==='character').map(layer=>[layer.asset,getMedia(layer.asset,'character')]));
+  const shared=[...media.values()].filter(Boolean);
+  if (!canStoreMedia(project().media || [],shared)) return;
   commit(()=>{
+    for (const item of shared) if (!findCustomAsset(project(),item.id,'character')) storeMedia(item);
     current().shot.layers.push(...additions);
     state.mode='canvas';state.shelf='inspector';state.tool='select';
     state.layerId=additions.at(-1).id;
@@ -566,11 +621,12 @@ function sceneSettings(id) {
   const meta=`data-id="${esc(id)}"`;
   openDialog('Scene settings',inputField('Scene name','title',scene.title,'text','required maxlength="120"')+`<div class="button-row">
     ${btn('scene-earlier','Move earlier','arrowUp','quiet',meta)}${btn('scene-later','Move later','arrowDown','quiet',meta)}</div>`,
-    btn('remove-scene-confirm','Delete scene','trash','quiet danger',meta)+`<button class="primary" type="submit" data-submit="update-scene" ${meta}>Save scene</button>`);
+    btn('remove-scene-confirm','Delete scene','trash','quiet danger',meta)+btn('scene-export','Export scene','export','soft-button',meta)+`<button class="primary" type="submit" data-submit="update-scene" ${meta}>Save scene</button>`);
 }
 function showExport() {
   const count=shotEntries().length;
   const items=[
+    ['scene-export','film','Export scene','Save a scene as MP4 or export a frame, contact sheet, or image sequence as PNG or JPG.'],
     ['download-png','landscape','PNG frame','Download the current shot as a high-resolution image.'],
     ...(typeof navigator.share==='function' && typeof navigator.canShare==='function' ? [['download-native-share','export','Share frame to an app','Open your device’s share menu for the current shot.']] : []),
     ['download-svg','shapes','SVG frame','Download the current shot as a vector image.'],
@@ -587,6 +643,85 @@ function showExport() {
 function pngBlob(canvas) {
   return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error('This frame could not be saved.')),'image/png'));
 }
+
+function sceneExportFields(preferredShot='') {
+  const form=$('scene-export-form');
+  if (!form) return;
+  const scene=project().scenes.find(item=>item.id===form.querySelector('#export-scene-id').value);
+  const format=form.querySelector('#export-scene-format').value;
+  const layout=form.querySelector('#export-scene-layout').value;
+  const shotSelect=form.querySelector('#export-scene-shot');
+  const chosen=preferredShot || shotSelect.value;
+  const shots=scene?.shots || [];
+  if (shotSelect.dataset.scene!==scene?.id) {
+    shotSelect.innerHTML=shots.map((shot,index)=>`<option value="${esc(shot.id)}">${index+1}. ${esc(shot.title)}</option>`).join('');
+    shotSelect.dataset.scene=scene?.id || '';
+  }
+  if (shots.some(shot=>shot.id===chosen)) shotSelect.value=chosen;
+  const shot=shots.find(item=>item.id===shotSelect.value);
+  const time=form.querySelector('#export-scene-time');
+  time.max=shot?.duration || 0;
+  if (Number(time.value)>Number(time.max)) time.value=time.max;
+  const still=format!=='mp4';
+  const single=still && layout==='frame';
+  form.querySelector('#export-scene-still').hidden=!still;
+  form.querySelector('#export-scene-frame').hidden=!single;
+  form.querySelector('#export-scene-layout').disabled=!still;
+  shotSelect.disabled=!single;time.disabled=!single;
+  const description=form.querySelector('#export-scene-description');
+  description.textContent=format==='mp4'?'Export all shots in the selected scene with motion, transitions, and audio.':layout==='sequence'?'Download a ZIP with one image per shot.':layout==='contact'?'Download one image with all the shots arranged in a grid.':'Export one shot at the chosen time.';
+  if (format==='mp4' && scene) void import('./timeline.js').then(({sceneMp4Supported})=>{
+    if (description.isConnected && form.querySelector('#export-scene-format').value==='mp4' && form.querySelector('#export-scene-id').value===scene.id && !sceneMp4Supported(project(),scene.id)) {
+      description.textContent='MP4 export needs a browser with an MP4 recorder. PNG and JPG remain available here.';
+    }
+  }).catch(()=>{});
+}
+
+function showSceneExport(sceneId=current().scene.id,shotId=current().shot.id,format='mp4') {
+  const board=project();
+  const scenes=board.scenes.map((scene,index)=>`<option value="${esc(scene.id)}"${scene.id===sceneId?' selected':''}>${index+1}. ${esc(scene.title)}</option>`).join('');
+  openDialog('Export scene',`<div id="scene-export-form" class="field-grid">
+    <label class="field full">Scene<select name="scene" id="export-scene-id">${scenes}</select></label>
+    <label class="field full">Format<select name="format" id="export-scene-format">${[['mp4','MP4 video'],['png','PNG image'],['jpg','JPG image']].map(([id,title])=>`<option value="${id}"${id===format?' selected':''}>${title}</option>`).join('')}</select></label>
+    <div id="export-scene-still" class="field-grid full">
+      <label class="field full">Image layout<select name="layout" id="export-scene-layout"><option value="frame">Single shot</option><option value="contact">Contact sheet</option><option value="sequence">Image sequence (ZIP)</option></select></label>
+      <div id="export-scene-frame" class="field-grid full"><label class="field">Shot<select name="shot" id="export-scene-shot"></select></label><label class="field">Time in shot (seconds)<input name="time" id="export-scene-time" type="number" value="0" min="0" step="any"></label></div>
+    </div><p id="export-scene-description" class="full" aria-live="polite"></p></div>`,
+  btn('close','Cancel')+'<button class="primary" type="submit" data-submit="download-scene">Download scene</button>');
+  sceneExportFields(shotId);
+}
+
+async function downloadScene(data) {
+  if (videoExport) return;
+  const projectSnapshot=clone(project());
+  const scene=projectSnapshot.scenes.find(item=>item.id===data.get('scene'));
+  if (!scene?.shots.length) return toast('Choose a scene with a shot to export.');
+  const format=String(data.get('format'));
+  const controller=new AbortController();
+  videoExport=controller;
+  openDialog('Exporting scene','<p id="video-progress" role="status">Preparing the scene…</p>',btn('cancel-video','Cancel export'));
+  const status=(message)=>{const node=$('video-progress');if(node) node.textContent=message;};
+  try {
+    let file;
+    if (format==='mp4') {
+      const {exportSceneMp4}=await import('./timeline.js');
+      const blob=await exportSceneMp4(projectSnapshot,scene.id,{signal:controller.signal,onProgress:progress=>status(typeof progress==='string'?progress:`Recording scene… ${Math.round(progress)}%`)});
+      file={blob,filename:`${fileSlug(projectSnapshot.title)}-${fileSlug(scene.title)}.mp4`};
+    } else {
+      const {exportSceneImages}=await import('./scene-export.js');
+      file=await exportSceneImages(projectSnapshot,scene.id,{format,layout:String(data.get('layout')),shotId:data.get('shot'),time:Number(data.get('time')),
+        signal:controller.signal,onProgress:progress=>status(`Drawing frames… ${Math.round(progress*100)}%`)});
+    }
+    controller.signal.throwIfAborted();
+    saveFile(file.blob,file.filename);
+    if ($('video-progress')) dialog.close();
+    toast('Scene downloaded');
+  } catch(error) {
+    if (error.name==='AbortError') toast('Export canceled');
+    else {showSceneExport(scene.id,data.get('shot'),format);toast(error.message || 'Could not export the scene.');}
+  } finally {if(videoExport===controller) videoExport=null;}
+}
+
 async function download(action,button) {
   const board=clone(project());
   const activeId=current().shot.id;
@@ -877,9 +1012,11 @@ function finishPointer(event, canceled=false) {
   }
 }
 function backgroundColor(color) {
-  if (current().shot.color!==color || current().shot.background!=='blank') commit(()=>{
+  if (current().shot.color!==color || current().shot.background!=='blank' || current().shot.backgroundAsset) commit(()=>{
     current().shot.background='blank';
     current().shot.color=color;
+    current().shot.backgroundAsset=undefined;
+    current().shot.backgroundFit=undefined;
   });
 }
 function moveScene(scene,offset) {
@@ -995,6 +1132,30 @@ function reuseElements() {
   reuseItems=state.projects.flatMap(board=>projectElements(board).map(element=>({...element,board:board.title}))).slice(0,250);
   openDialog('Reuse artwork from a storyboard',`<div class="dialog-list">${reuseItems.map((entry,index)=>`<button type="button" class="dialog-item" data-action="insert-reusable" data-id="${index}">${icon(entry.kind==='background'?'landscape':layerIcons[entry.kind],18)}<span class="item-copy"><strong>${esc(entry.name)}</strong><small>${esc(entry.board)}</small></span>${icon('plus',14)}</button>`).join('') || '<p>Add art to a storyboard to reuse it here.</p>'}</div>`);
 }
+
+function requestCustomAsset(kind,assetId='') {
+  if (roomReadOnly) return;
+  customUploadRequest={kind,assetId,boardId:state.active,shotId:current().shot.id};
+  $('custom-asset-upload').click();
+}
+
+async function showCustomAnimation(shotId=state.shotId,layerId='') {
+  if (roomReadOnly || !locateShot(shotId)) return;
+  try {
+    const {openCustomAnimation}=await import('./custom-animation.js');
+    const boardId=state.active;
+    function applyTracks(id,patches) {
+      if (state.active!==boardId || roomReadOnly) throw new Error('This project is unavailable for editing.');
+      const shot=locateShot(id)?.shot;
+      if (!shot) throw new Error('This shot changed while the editor was open.');
+      const targets=patches.map(({layerId,keyframes})=>({item:layerId?shot.layers.find(layer=>layer.id===layerId):shot,keyframes}));
+      if (targets.some(({item})=>!item)) throw new Error('A layer changed while the editor was open.');
+      if (targets.length) commit(()=>{for (const {item,keyframes} of targets) item.keyframes=keyframes;},{preserveAssets:true});
+    }
+    openCustomAnimation({getProject:()=>state.projects.find(item=>item.id===boardId),shotId,initialLayerId:layerId,
+      commit:(id,target,frames)=>applyTracks(id,[{layerId:target,keyframes:frames}]),commitBatch:applyTracks,toast});
+  } catch(error) {toast(error.message || 'The custom animation editor could not open.');}
+}
 async function liveRoom() {
   if (!globalThis.RTCPeerConnection) {toast('This browser does not support a direct live room.');return;}
   if (!collaboration) {
@@ -1028,12 +1189,21 @@ async function liveRoom() {
 }
 function actionRouter(action,id,button) {
   if (!project()) return;
-  if (roomReadOnly && !/^(?:mode|assets|inspect|asset-tab|favorite|favorite-filter|zoom-.+|guide|shot|layer-view|select-layer|help|review|live-room|export|open-video-export|present|play-.+|close|download-.+|cancel-video|screenplay-download)$/.test(action)) {toast('The other participant is editing. Use Live room to request control.');return;}
+  if (roomReadOnly && !/^(?:mode|assets|inspect|asset-tab|favorite|favorite-filter|zoom-.+|guide|shot|layer-view|select-layer|help|review|live-room|export|scene-export|open-video-export|present|play-.+|close|download-.+|cancel-video|screenplay-download)$/.test(action)) {toast('The other participant is editing. Use Live room to request control.');return;}
   const {scene,shot}=current();
   const sceneById=project().scenes.find(item=>item.id===id);
   const layer=getLayer();
   switch(action) {
     case 'tool': toolAction(id); break;
+    case 'upload-background': requestCustomAsset('background');break;
+    case 'upload-character': requestCustomAsset('character');break;
+    case 'upload-mouth': if (layer?.type==='character' && getMedia(layer.asset,'character')) requestCustomAsset('mouth',layer.asset);break;
+    case 'remove-mouth': {
+      const asset=layer?.type==='character' && findCustomAsset(project(),layer.asset,'character');
+      if (asset?.mouthSrc) commit(()=>{delete asset.mouthSrc;});
+      break;
+    }
+    case 'custom-animation': void showCustomAnimation(state.shotId,state.layerId);break;
     case 'favorite':
       if (favorites.has(id)) favorites.delete(id);else favorites.add(id);
       try {localStorage.setItem('panelcraft-favorites',JSON.stringify([...favorites]));} catch {}
@@ -1068,7 +1238,7 @@ function actionRouter(action,id,button) {
       commit(()=>{draftScenes(project());});toast('Blank shots illustrated');break;
     case 'script-draft-shot': {
       const entry=locateShot(id);
-      if (entry) commit(()=>{const composition=planComposition(project(),entry.scene,entry.shot,entry.shotIndex);if (entry.shot.background==='blank') entry.shot.background=composition.background;if (!entry.shot.layers.length) entry.shot.layers=composition.layers;});
+      if (entry) commit(()=>{const composition=planComposition(project(),entry.scene,entry.shot,entry.shotIndex);if (!entry.shot.backgroundAsset && entry.shot.background==='blank') entry.shot.background=composition.background;if (!entry.shot.layers.length) entry.shot.layers=composition.layers;});
       break;
     }
     case 'add-column':
@@ -1081,6 +1251,7 @@ function actionRouter(action,id,button) {
     case 'shot': selectShot(id); break;
     case 'shot-settings': shotSettings(); break;
     case 'scene-settings': sceneSettings(id); break;
+    case 'scene-export': showSceneExport(id || scene.id,shot.id);break;
     case 'zoom-in': case 'zoom-out': case 'zoom-fit':
       state.zoom=action==='zoom-fit'?1:Math.max(.34,Math.min(3,round(state.zoom+(action==='zoom-in'?.25:-.25),2)));
       sizeArtboard();
@@ -1170,9 +1341,10 @@ function actionRouter(action,id,button) {
 function submitDialog(event) {
   event.preventDefault();
   const action=event.submitter?.dataset.submit;
-  if (!action || roomReadOnly) return;
+  if (!action || (roomReadOnly && action!=='download-scene')) return;
   const data=formData();
   const title=String(data.get('title') || '').trim().slice(0,120);
+  if (action==='download-scene') {void downloadScene(data);return;}
   if (action==='apply-script') {
     const source=String(data.get('script') || '').trim();
     if (!source) {toast('Enter or open a script to import.');return;}
@@ -1267,6 +1439,7 @@ document.addEventListener('click',(event)=>{
   }
 });
 dialog.addEventListener('submit',submitDialog);
+dialog.addEventListener('change',event=>{if (event.target.closest('#scene-export-form')) sceneExportFields();});
 dialog.addEventListener('close',()=>{clearPlayback();videoExport?.abort();});
 document.addEventListener('visibilitychange',()=>{if (document.hidden && saveTimer) void flushSave();});
 dialog.addEventListener('click',(event)=>{
@@ -1292,6 +1465,8 @@ workspace.addEventListener('change',(event)=>{
     changeLayer(field.dataset.layerEdit,field.value);
   } else if (field.matches('[data-canvas-color]')) {
     backgroundColor(field.value);
+  } else if (field.matches('[data-background-fit]')) {
+    commit(()=>{current().shot.backgroundFit=field.value;});
   } else if (field.matches('[data-shot-look]')) {
     commit(()=>{current().shot.look=field.value;});
   } else if (field.matches('[data-block-key]')) {
@@ -1411,7 +1586,7 @@ $('import-board').addEventListener('change',async(event)=>{
   const file=event.target.files[0];event.target.value='';
   if (!file) return;
   try {
-    if (file.size>40*1024*1024) throw new Error('Choose a project backup smaller than 40 MB.');
+    if (file.size>175*1024*1024) throw new Error('Choose a project backup smaller than 175 MB.');
     const board=validateProject(JSON.parse(await file.text()));
     if (state.projects.some(item=>item.id===board.id)) board.id=uid();
     state.projects.push(board);selectProject(board.id);pendingSave();
@@ -1465,6 +1640,37 @@ $('upload').addEventListener('change',async(event)=>{
     addAsset('image','',{src:dataUrl,name:file.name.slice(0,100),width:round(canvas.width*display),height:round(canvas.height*display)});
   } catch { toast('The image could not be opened.'); }
   finally { URL.revokeObjectURL(url); }
+});
+
+$('custom-asset-upload').addEventListener('change',async(event)=>{
+  const input=event.target,file=input.files[0];input.value='';
+  const request=customUploadRequest;customUploadRequest=null;
+  if (!file || !request || roomReadOnly) return;
+  const {kind,assetId,boardId,shotId}=request;
+  try {
+    const record=await readCustomAsset(file,kind==='mouth'?'character':kind,uid());
+    if (state.active!==boardId || roomReadOnly || !locateShot(shotId)) return;
+    if (kind==='mouth') {
+      const original=findCustomAsset(project(),assetId,'character');
+      if (!original) return toast('Select the uploaded character before adding a mouth image.');
+      const updated={...original,mouthSrc:record.src};
+      if (!canStoreMedia(project().media || [],[updated])) return;
+      commit(()=>storeMedia(updated));
+      toast('Open-mouth artwork saved');
+      return;
+    }
+    if (!canStoreMedia(project().media || [],[record])) return;
+    commit(()=>{
+      storeMedia(record);
+      state.mode='canvas';state.shotId=shotId;state.tool=kind;state.shelf='assets';state.assetKind=kind;
+      state.query='';state.category='';state.favoritesOnly=false;
+      clearSelection();
+      const {shot}=current();
+      if (kind==='background') {shot.background='blank';shot.backgroundAsset=record.id;shot.backgroundFit=undefined;}
+      else {const layer=makeLayer('character',record.id);shot.layers.push(layer);state.layerId=layer.id;}
+    });
+    toast(kind==='background'?'Background uploaded and applied':'Character uploaded and added to this shot');
+  } catch(error) {toast(error.message || 'The uploaded artwork could not be opened.');}
 });
 
 async function init() {

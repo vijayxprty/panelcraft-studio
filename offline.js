@@ -1,10 +1,11 @@
-const cacheName='panelcraft-assets-v3';
+const cacheName='panelcraft-assets-v4';
 const voiceCacheName='panelcraft-flite-0.1.1';
 const files=[
   './','./index.html','./mark.svg','./manifest.webmanifest','./studio.css','./studio.js',
   './project.js','./renderer.js','./backgrounds.js','./cast.js','./animatic.js','./screenplay.js',
   './workspace.js','./drafting.js','./timeline.js','./timeline.css','./review.js','./review.css',
-  './deck.js','./collaboration.js','./collaboration.css','./font-library.js','./motion.js','./dialogue.js'
+  './deck.js','./collaboration.js','./collaboration.css','./font-library.js','./motion.js','./dialogue.js',
+  './custom-assets.js','./custom-animation.js','./custom-animation.css','./custom-keyframes.js','./scene-export.js','./voice-effects.js'
 ];
 const staticUrls=new Set(files.map(file=>new URL(file,self.registration.scope).pathname));
 const voicePath=new URL('./vendor/flite/',self.registration.scope).pathname;

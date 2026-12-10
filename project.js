@@ -1,5 +1,8 @@
 import { hairStyles, tops, headAngles, bodyAngles, gestures, stances, accessoryStates } from './cast.js';
 import { normalizeFonts } from './font-library.js';
+import { sanitizeCustomMedia } from './custom-assets.js';
+import { cleanKeyframes } from './custom-keyframes.js';
+import { normalizeVoiceEffects } from './voice-effects.js';
 
 const DATABASE_NAME = 'panelcraft-studio'
 const DATABASE_STORE = 'workspace'
@@ -297,6 +300,7 @@ function cleanLayer(input, uniqueId) {
     flipX: input.flipX === true,
     group: identifier(input.group),
     motion: cleanMotion(input.motion,layerMotionTypes),
+    keyframes: cleanKeyframes(input.keyframes,'layer'),
   }
   switch (type) {
     case 'character':
@@ -377,6 +381,10 @@ export function validateProject(input) {
   const originalKeys=new Set(Array.isArray(input.customColumns)?input.customColumns.map(column=>column?.id).filter(key=>propertyKeys.has(key)):[])
   const scriptMeta=isObject(input.scriptMeta)?input.scriptMeta:{}
   const bible=isObject(input.bible)?input.bible:{}
+  const media=sanitizeCustomMedia(input.media)
+  const backgrounds=new Set(media.filter(asset=>asset.kind==='background').map(asset=>asset.id))
+  const voice=cleanAudio(input.video?.voice)
+  if (voice) voice.effects=normalizeVoiceEffects(input.video.voice.effects)
   return {
     id,
     title: title(input.title, 'Untitled storyboard'),
@@ -384,13 +392,14 @@ export function validateProject(input) {
     width: Math.round(numberBetween(input.width, 120, 3840, 960)),
     height: Math.round(numberBetween(input.height, 120, 3840, 540)),
     cast,
+    media,
     customColumns,
     fonts:normalizeFonts(input.fonts),
     look:looks.some(([key])=>key===input.look)?input.look:'original',
     scriptMeta:Object.fromEntries(['title','credit','author','draft','contact'].map(key=>[key,cleanText(scriptMeta[key],350)])),
     bible:{synopsis:cleanText(bible.synopsis,5000),cover:identifier(bible.cover),color:colorValue(bible.color,'#26203d'),
       notes:Object.fromEntries(Object.entries(isObject(bible.notes)?bible.notes:{}).slice(0,300).filter(([key])=>/^[a-z0-9-]{1,120}$/i.test(key)).map(([key,value])=>[key,cleanText(value,1200)]))},
-    video:{music:cleanAudio(input.video?.music),voice:cleanAudio(input.video?.voice),motionSample:input.video?.motionSample===true || undefined,
+    video:{music:cleanAudio(input.video?.music),voice,motionSample:input.video?.motionSample===true || undefined,
       speakDialogue:typeof input.video?.speakDialogue==='boolean'?input.video.speakDialogue:undefined},
     scenes: scenes.length ? scenes.map((scene, index) => {
       if (!isObject(scene)) throw new Error('The project has an invalid scene.')
@@ -416,10 +425,13 @@ export function validateProject(input) {
             location: cleanText(shot.location, 150),
             duration: numberBetween(shot.duration, 0.25, 600, 3),
             background: identifier(shot.background, 'blank'),
+            backgroundAsset: backgrounds.has(shot.backgroundAsset)?shot.backgroundAsset:undefined,
+            backgroundFit:['cover','contain'].includes(shot.backgroundFit)?shot.backgroundFit:undefined,
             color: colorValue(shot.color, DEFAULT_COLOR),
             look:looks.some(([key])=>key===shot.look)?shot.look:'',
             transition:validTransitions.has(shot.transition?.type)?{type:shot.transition.type,duration:numberBetween(shot.transition.duration,.1,3,.5)}:undefined,
             motion:cleanMotion(shot.motion,cameraMotionTypes),
+            keyframes:cleanKeyframes(shot.keyframes,'camera'),
             voice:['warm','bright','deep'].includes(shot.voice)?shot.voice:undefined,
             dialogueEnabled:typeof shot.dialogueEnabled==='boolean'?shot.dialogueEnabled:undefined,
             properties:cleanProperties(shot.properties,originalKeys),
