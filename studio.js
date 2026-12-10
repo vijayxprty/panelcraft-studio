@@ -1,6 +1,6 @@
 import { backgrounds } from './backgrounds.js';
 import { characters, props, poses, expressions, hairStyles, tops, headAngles, bodyAngles, gestures, stances, accessoryStates } from './cast.js';
-import { uid, newShot, newProject, demoProject, loadProjects, saveProjects, validateProject, saveFile, svgToCanvas, makeStoryboardPdf, makeZip, shotListCsv, looks } from './project.js';
+import { uid, newShot, newProject, demoProject, isMidnightTrain, upgradeMidnightTrain, loadProjects, saveProjects, validateProject, saveFile, svgToCanvas, makeStoryboardPdf, makeZip, shotListCsv, looks } from './project.js';
 import { animaticFormat, recordAnimatic } from './animatic.js';
 import { icon, escapeHtml as esc, assetSvg, shotSvg, layerIcons, fileSlug, round } from './renderer.js';
 import { blocksFor, applyScriptBlocks, parseFountain, importScreenplay, exportScreenplay } from './screenplay.js';
@@ -19,7 +19,7 @@ const rails = [
   ['select','cursor','Select','V'],['background','landscape','Backdrop','B'],['character','figure','Cast','C'],['prop','prop','Props','P'],
   null,['text','text','Text','T'],['bubble','bubble','Dialogue','D'],['shape','shapes','Shapes','S'],['pen','pen','Draw','F'],['upload','upload','Upload','U']
 ];
-const modes = [['canvas','cursor','Canvas'],['board','board','Board'],['shot-list','list','Shot list'],['script','script','Script'],['bible','collection','Story bible'],['video','film','Video']];
+const modes = [['canvas','cursor','Canvas'],['board','board','Board'],['shot-list','list','Shot list'],['script','script','Script'],['bible','collection','Story bible']];
 const characterOptionLists={pose:poses,expression:expressions,hairStyle:hairStyles,top:tops,headAngle:headAngles,bodyAngle:bodyAngles,gesture:gestures,stance:stances,glasses:accessoryStates,beard:accessoryStates};
 const characterOptionLabels={pose:'Pose',expression:'Expression',hairStyle:'Hairstyle',top:'Clothing cut',headAngle:'Head direction',bodyAngle:'Body direction',gesture:'Arm gesture',stance:'Leg stance',glasses:'Glasses',beard:'Facial hair'};
 const assetTabs = [['background','Backdrops'],['character','Cast'],['prop','Props'],['kit','Sets']];
@@ -42,7 +42,7 @@ const shapeTypes = [['rect','Rectangle'],['ellipse','Ellipse'],['arrow','Arrow']
 const state = {
   projects: [], active: '', shotId:'', layerId:'', mode:'canvas', tool:'background',
   shelf:'assets', assetKind:'background', query:'', category:'', zoom:1, guides:false,
-  undo:[], redo:[], pen:'#2b2341', penSize:5, playback:null, selection:new Set(), clipboard:[], shotFilter:'', favoritesOnly:false
+  undo:[], redo:[], pen:'#2b2341', penSize:5, playback:null, selection:new Set(), clipboard:[], shotFilter:'', favoritesOnly:false, videoPanel:'motion'
 };
 const dialog = $('dialog');
 const stageViewport = $('artboard-viewport');
@@ -250,7 +250,7 @@ function renderAlternate() {
   const columns=project().customColumns || [];
   const rows=shotEntries().filter(({shot,scene,tag})=>!state.shotFilter || [tag,shot.title,scene.title,shot.location,shot.camera,shot.angle,shot.notes,...shot.layers.filter(item=>item.type==='character'&&!item.hidden).map(item=>item.name),...Object.values(shot.properties || {})].some(value=>String(value||'').toLowerCase().includes(state.shotFilter.toLowerCase())));
   if (state.mode==='board') {
-    view.innerHTML=`<div class="page-header"><h1>Storyboard</h1><div class="button-row">${btn('draft-board','Illustrate blank shots','landscape')}${btn('new-scene','Add scene','plus','soft-button')}</div></div><div class="board-view">${scenes.map((scene,i)=>
+    view.innerHTML=`<div class="page-header"><h1>Storyboard</h1><div class="button-row">${btn('present','Play stills','play')}${btn('draft-board','Illustrate blank shots','landscape')}${btn('new-scene','Add scene','plus','soft-button')}</div></div><div class="board-view">${scenes.map((scene,i)=>
       `<section class="board-scene" data-scene-drop="${esc(scene.id)}"><header class="board-scene-head"><span class="shot-kicker">Scene ${i+1}</span><h2>${esc(scene.title)}</h2>${ib('scene-settings','Scene settings','dots',`data-id="${esc(scene.id)}"`)}${btn('new-shot','Add shot','plus','quiet',`data-id="${esc(scene.id)}"`)}</header><div class="board-cards">${scene.shots.map((shot,j)=>shotCard(shot,`${i+1}.${String(j+1).padStart(2,'0')}`,true)).join('')}</div></section>`).join('')}</div>`;
   } else if (state.mode==='shot-list') {
     view.innerHTML=`<div class="page-header"><h1>Shot list</h1><div class="button-row">${btn('add-column','Custom property','plus')}${btn('download-csv','CSV','export','soft-button')}</div></div><form id="shot-search" class="shot-search"><input aria-label="Filter shots" name="query" value="${esc(state.shotFilter)}" placeholder="Filter shots by name, cast, or location"><button class="soft-button">Filter</button>${state.shotFilter?btn('clear-shot-filter','Clear filter'):''}</form><div class="table-scroll"><table><thead><tr><th scope="col">Shot</th><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Angle</th><th scope="col">Location</th><th scope="col">Seconds</th><th scope="col">Cast</th>${columns.map(column=>`<th scope="col">${esc(column.name)}</th>`).join('')}</tr></thead><tbody>${rows.map(({shot,tag})=>{
@@ -267,7 +267,7 @@ function renderAlternate() {
     if (requestedVideo) return;
     view.innerHTML='<p class="empty">Opening the video timeline…</p>';
     requestedVideo=import('./timeline.js').then(({mountVideoEditor})=>{
-      if (state.mode==='video') videoMount=mountVideoEditor(view,{getProject:project,commit,toast,saveFile});
+      if (state.mode==='video') videoMount=mountVideoEditor(view,{getProject:project,commit,toast,saveFile,initialShotId:state.shotId,initialPanel:state.videoPanel});
     }).catch(()=>{if (state.mode==='video') view.innerHTML='<p class="empty">The video timeline could not open. Reload to try again.</p>';}).finally(()=>{requestedVideo=null;});
   }
 }
@@ -351,7 +351,8 @@ function inspector() {
       ${number('Width','width',round(layer.width),'min="8" step=".1"')}${number('Height','height',round(layer.height),'min="8" step=".1"')}
       ${number('Angle','rotation',round(layer.rotation||0),'step="1"')}${number('Opacity %','opacity',Math.round((layer.opacity ?? 1)*100),'min="0" max="100"')}
       </div><div class="button-row">${ib('layer-up','Raise layer','arrowUp')}${ib('layer-down','Lower layer','arrowDown')}${ib('flip-layer','Flip horizontally','flip')}${ib('clone-layer','Duplicate layer','clone')}${layer.type==='character'?btn('save-cast','Save to cast','star','soft-button'):''}</div>
-      ${layer.type==='image'&&!layer.locked?`<div class="button-row">${btn('mask-mode',state.tool==='mask'?'Finish erasing':'Erase image area','pen','soft-button')}${layer.erasures?.length?btn('clear-mask','Restore erased areas','undo'):''}</div>${state.tool==='mask'?'<p class="small-meta">Drag over the selected image to erase.</p>':''}`:''}</div>`;
+      ${layer.type==='image'&&!layer.locked?`<div class="button-row">${btn('mask-mode',state.tool==='mask'?'Finish erasing':'Erase image area','pen','soft-button')}${layer.erasures?.length?btn('clear-mask','Restore erased areas','undo'):''}</div>${state.tool==='mask'?'<p class="small-meta">Drag over the selected image to erase.</p>':''}`:''}
+      <div class="button-row">${layer.type==='bubble'?btn('speak-bubble','Speak in Timeline','play','soft-button'):''}${btn('open-video-export','Animate in Timeline','film')}</div></div>`;
   } else {
     properties=`<div class="properties"><div class="panel-head"><h3>Backdrop</h3>${shot.background!=='blank'?ib('clear-background','Remove backdrop artwork','trash'):''}</div>
       <div class="alt-color">${colorSwatches.map(color=>`<button type="button" title="Set background ${color}" aria-label="Set background ${color}" class="swatch" data-action="background-color" data-id="${color}" style="background:${color}"></button>`).join('')}</div>
@@ -392,6 +393,7 @@ function render({preserveAssets=false}={}) {
   $('toolrail-main').innerHTML=rails.map(entry=>entry ? `<button type="button" class="rail-button${state.tool===entry[0] && state.mode==='canvas'?' active':''}" data-action="tool" data-id="${entry[0]}" title="${entry[2]} (${entry[3]})">${icon(entry[1],19)}<span>${entry[2]}</span></button>`:'<div class="rail-separator"></div>').join('');
   for (const direction of ['undo','redo']) document.querySelector(`.rail-bottom [data-action="${direction}"]`).disabled=!state[direction].length;
   $('mode-switch').innerHTML=modes.map(([mode,glyph,title])=>btn('mode',title,glyph,`mode-button${state.mode===mode?' active':''}`,`data-id="${mode}" aria-pressed="${state.mode===mode}"`)).join('');
+  $('timeline-button').setAttribute('aria-pressed',String(state.mode==='video'));
   $('edit-view').hidden=state.mode!=='canvas';
   $('alternate-view').hidden=state.mode==='canvas';
   if (state.mode!=='video' && videoMount) {videoMount.destroy();videoMount=null;}
@@ -575,7 +577,8 @@ function showExport() {
     ['download-pdf','script','Storyboard PDF',`Export all ${count} shots with camera details, action and dialogue.`],
     ['download-pptx','board','Storyboard PowerPoint','Create a presentation with one illustrated shot per slide and editable notes.'],
     ['download-zip','film','PNG sequence (ZIP)','Download numbered shots at double resolution.'],
-    ...(animaticFormat() ? [['download-animatic','play','Silent animatic (hard cuts)','Record a quick silent video. Use the Video workspace to include transitions and audio.']] : []),
+    ['open-video-export','film','Animated video','Open the Timeline to preview and export motion, dialogue, and mixed audio.'],
+    ...(animaticFormat() ? [['download-animatic','play','Silent animatic (hard cuts)','Record a quick silent video from the still storyboard frames.']] : []),
     ['download-csv','list','Shot list (CSV)','Export shot names, locations, camera settings and timing.'],
     ['download-json','collection','Project backup (JSON)','Keep a copy you can edit again in Panelcraft.']
   ];
@@ -714,7 +717,7 @@ async function buildDraft(data,button) {
 function help() {
   const shortcuts=[['Select','V'],['Backdrop / Cast / Props','B / C / P'],['Text / Dialogue / Shapes','T / D / S'],['Draw / Upload','F / U'],['Undo','Ctrl/⌘ Z'],['Redo','Ctrl/⌘ Shift Z'],['Duplicate layer','Ctrl/⌘ D'],['Delete selected layer','Delete'],['Move layer','Arrow keys'],['Move layer by 10','Shift + arrow keys'],['Clear selection','Esc']];
   openDialog('Studio shortcuts',`<p>Pick an illustration to add it. Drag objects on the canvas, use the corner handles to resize, and use the top handle to rotate. The Layers inspector has poses, expressions, colors, and layer order.</p>
-    <div class="shortcuts">${shortcuts.map(([action,key])=>`<span>${action}</span><kbd>${key}</kbd>`).join('')}</div>`);
+    <div class="shortcuts">${shortcuts.map(([action,key])=>`<span>${action}</span><kbd>${key}</kbd>`).join('')}</div>`,btn('open-video-export','Open Timeline','film','primary'));
 }
 
 function pointOnCanvas(event) {
@@ -928,6 +931,15 @@ function scriptFormats() {
   const formats=[['pdf','Screenplay PDF'],['docx','Word document'],['fdx','Final Draft'],['fountain','Fountain'],['txt','Plain text']];
   openDialog('Export screenplay',`<div class="dialog-list">${formats.map(([id,name])=>btn('screenplay-download',name,'export','dialog-item',`data-id="${id}"`)).join('')}</div>`);
 }
+
+function speakBubble(layer) {
+  if (!layer?.text?.trim()) {toast('Write a dialogue line first.');return;}
+  const names=[...new Set(current().shot.layers.filter(item=>item.type==='character'&&!item.hidden).map(item=>item.name))];
+  const characters=names.map(name=>[name,name]);
+  openDialog('Speak in Timeline',`${selectField('Speaker','speaker',names[0] || '',[['','Narrator'],...characters])}
+    ${longField('Spoken line','text',layer.text,'required maxlength="750"')}`,
+  '<button class="primary" type="submit" data-submit="add-spoken-line">Open talking preview</button>');
+}
 async function downloadScreenplay(format,button) {
   button.disabled=true;
   try {
@@ -1016,7 +1028,7 @@ async function liveRoom() {
 }
 function actionRouter(action,id,button) {
   if (!project()) return;
-  if (roomReadOnly && !/^(?:mode|assets|inspect|asset-tab|favorite|favorite-filter|zoom-.+|guide|shot|layer-view|select-layer|help|review|live-room|export|present|play-.+|close|download-.+|cancel-video|screenplay-download)$/.test(action)) {toast('The other participant is editing. Use Live room to request control.');return;}
+  if (roomReadOnly && !/^(?:mode|assets|inspect|asset-tab|favorite|favorite-filter|zoom-.+|guide|shot|layer-view|select-layer|help|review|live-room|export|open-video-export|present|play-.+|close|download-.+|cancel-video|screenplay-download)$/.test(action)) {toast('The other participant is editing. Use Live room to request control.');return;}
   const {scene,shot}=current();
   const sceneById=project().scenes.find(item=>item.id===id);
   const layer=getLayer();
@@ -1037,6 +1049,7 @@ function actionRouter(action,id,button) {
     case 'portfolio': portfolioSettings(); break;
     case 'script-details': scriptDetails(); break;
     case 'script-formats': scriptFormats(); break;
+    case 'speak-bubble': if (layer?.type==='bubble') speakBubble(layer);break;
     case 'screenplay-download': void downloadScreenplay(id,button);break;
     case 'font-upload': if ((project().fonts || []).length>=8) toast('This storyboard already has eight uploaded fonts.');else $('font-upload').click();break;
     case 'mask-mode': if (layer?.type==='image' && !layer.locked) {state.tool=state.tool==='mask'?'select':'mask';render();}break;
@@ -1123,6 +1136,7 @@ function actionRouter(action,id,button) {
     case 'save-cast': saveCast(); break;
     case 'help': help(); break;
     case 'export': showExport(); break;
+    case 'open-video-export': if(dialog.open) dialog.close();state.videoPanel='motion';state.mode='video';render();break;
     case 'cancel-video': videoExport?.abort(); dialog.close(); break;
     case 'close': dialog.close(); break;
     case 'present': startPlayback(); break;
@@ -1165,6 +1179,24 @@ function submitDialog(event) {
     reviewScript(parseFountain(source));return;
   }
   if (action==='draft-idea') {void buildDraft(data,event.submitter).catch(()=>toast('The draft could not be created.'));return;}
+  if (action==='add-spoken-line') {
+    const line=String(data.get('text')||'').trim().slice(0,750);
+    if (!line) return;
+    const speaker=String(data.get('speaker')||'').trim();
+    commit(()=>{
+      const shot=current().shot;
+      const blocks=clone(blocksFor(shot));
+      if (!blocks.some(block=>block.type==='dialogue'&&block.text.trim()===line)) {
+        if (speaker) blocks.push({type:'cue',text:speaker});
+        blocks.push({type:'dialogue',text:line});
+        applyScriptBlocks(shot,blocks);
+      }
+      shot.dialogueEnabled=true;
+      (project().video ||= {}).speakDialogue=true;
+      state.videoPanel='dialogue';state.mode='video';
+    });
+    dialog.close();return;
+  }
   if (action==='download-portfolio') {void downloadPortfolio(title || 'Storyboard portfolio',new Set(data.getAll('board')),event.submitter);return;}
   if (action==='confirm-script') {
     if (!pendingScript) return;
@@ -1441,9 +1473,17 @@ async function init() {
   try { state.projects=await loadProjects(); }
   catch { state.projects=[demoProject()]; toast('Local storage is unavailable. Export a backup before closing.'); }
   if (!Array.isArray(state.projects) || !state.projects.length) state.projects=[demoProject()];
+  state.projects.forEach(upgradeMidnightTrain);
+  const query=new URLSearchParams(location.search);
   let last;
   try {last=localStorage.getItem('panelcraft-active');} catch {}
+  if (query.get('demo')==='midnight-train') {
+    let demo=state.projects.find(isMidnightTrain);
+    if (!demo) {demo=demoProject();state.projects.push(demo);}
+    last=demo.id;
+  }
   selectProject(state.projects.some(item=>item.id===last)?last:state.projects[0].id);
+  if (query.get('view')==='timeline' || location.hash==='#timeline') {state.mode='video';render();}
   await flushSave();
 }
 void init();

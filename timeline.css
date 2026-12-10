@@ -439,3 +439,122 @@
   .video-transport .video-play svg { width: 11px; }
   .video-transport output { font-size: 9px; }
 }
+
+.video-panel-modes {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 2px;
+  padding: 3px;
+  background: #f0e8f8;
+  border-radius: 7px;
+}
+
+.video-panel-mode {
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 3px;
+  border-radius: 5px;
+  color: #624e79;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.video-panel-mode.selected {
+  background: #fff;
+  box-shadow: 0 1px 4px #3f244c1e;
+  color: #442977;
+}
+
+.video-panel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+}
+
+.video-panel-actions :is(.soft-button,.quiet) {
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.video-shot-scrub {
+  display: grid;
+  grid-template-columns: auto minmax(20px,1fr) auto;
+  align-items: center;
+  gap: 5px;
+  color: #6b577e;
+  font-weight: 700;
+  font-size: 10px;
+}
+
+.video-shot-scrub input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--video-accent);
+  cursor: pointer;
+}
+
+.video-shot-scrub output {
+  color: #6a5581;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.video-fields textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 64px;
+  padding: 6px 7px;
+  border: 1px solid #e9dff3;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--video-ink);
+  background: #faf7fd;
+  resize: vertical;
+}
+
+.video-fields .video-field-wide { grid-column: 1 / -1; }
+
+.video-panel .video-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #6b577e;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.video-checkbox input { accent-color: var(--video-accent); }
+
+.video-fields .video-checkbox { min-height: 30px; }
+
+.video-clip-flags {
+  position: absolute;
+  right: 0;
+  bottom: 24px;
+  display: flex;
+  pointer-events: none;
+}
+
+.video-clip-flags > span {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 16px;
+  background: #f3e8ff;
+  color: #5b3c97;
+}
+
+.video-clip-flags > span:first-child { border-radius: 4px 0 0 3px; }
+.video-clip-flags > span + span { border-left: 1px solid #e4d3f5; }
+
+@media (min-width: 991px) {
+  .video-main { grid-template-columns: minmax(0,1fr) minmax(207px,235px); }
+}
+
+@media (max-width: 645px) {
+  .video-play-voices,
+  .video-export .primary { min-height: 30px; padding: 5px 7px; font-size: 11px; }
+  .video-export :is(.video-play-voices,.primary) svg { width: 12px; }
+}

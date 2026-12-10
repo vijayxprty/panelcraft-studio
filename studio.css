@@ -46,6 +46,10 @@ h1,h2,h3,p{margin:0}
 .mode-button:hover,.mode-button.active{background:#efe8fc;color:#57378d}
 .button-play{background:#f8f4ff;margin-left:auto}
 .button-play svg{width:15px;height:15px;fill:#8d6bd1;stroke:#7250b4}
+.timeline-entry{margin-left:auto;padding-inline:12px;min-width:max-content;flex:none}
+.timeline-entry[aria-pressed="true"]{background:#6743ac;color:#fff}
+.timeline-entry svg{width:16px;height:16px}
+@media(max-width:540px){.timeline-entry{min-height:31px;padding-inline:8px;gap:4px;font-size:11px}.timeline-entry svg{width:14px;height:14px}}
 .edit-view{min-height:0;display:grid;grid-template-rows:minmax(0,1fr) 197px}
 .workspace-stage{display:grid;grid-template-rows:auto minmax(150px,1fr) auto;gap:13px;overflow:hidden;padding:18px 26px 12px;background-color:#eae6f1;background-image:radial-gradient(#9c8ab545 1px,transparent 1px);background-size:16px 16px}
 .stage-heading{display:grid;align-content:start;gap:2px;justify-items:start}

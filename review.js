@@ -38,9 +38,8 @@ function visibleProject(project) {
   });
 }
 
-function snapshot(project) {
-  const clean = visibleProject(project);
-  const serialized = JSON.stringify(clean);
+function snapshotId(project) {
+  const serialized = JSON.stringify(project);
   let left = 0x811c9dc5;
   let right = 0x9747b28c;
   for (let i = 0; i < serialized.length; i++) {
@@ -49,8 +48,12 @@ function snapshot(project) {
     right = Math.imul(right ^ code, 0x9e3779b1);
     right ^= right >>> 13;
   }
-  const id = [left, right].map(value => (value >>> 0).toString(16).padStart(8, '0')).join('');
-  return { format, version: 1, id, project: clean };
+  return [left, right].map(value => (value >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+function snapshot(project) {
+  const clean = visibleProject(project);
+  return { format, version: 1, id:snapshotId(clean), project: clean };
 }
 
 function bridge(review, includeArt = false) {
@@ -135,9 +138,8 @@ async function decodeReview(hash) {
   if (decoded?.format !== format || decoded.version !== 1) {
     throw new Error('This review link uses an unsupported format.');
   }
-  const review = snapshot(decoded.project);
-  if (review.id !== decoded.id) throw new Error('The review link appears to be damaged.');
-  return review;
+  if (!decoded.project || snapshotId(decoded.project) !== decoded.id) throw new Error('The review link appears to be damaged.');
+  return {format,version:1,id:decoded.id,project:visibleProject(decoded.project)};
 }
 
 function editorUrl() {

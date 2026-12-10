@@ -63,6 +63,7 @@ function speech(text, x, y, width, height, style = 'speech') {
 
 export function demoProject() {
   const project = newProject('The Midnight Train')
+  project.starter='midnight-train'
   project.cast = [
     { id: uid(), name: 'Mara', asset: 'mara', options: { pose: 'standing', expression: 'neutral' } },
     { id: uid(), name: 'Jules', asset: 'jules', options: { pose: 'standing', expression: 'neutral' } },
@@ -148,7 +149,39 @@ export function demoProject() {
       ],
     },
   ]
+  upgradeMidnightTrain(project)
   return project
+}
+
+const midnightMotion={
+  'An unscheduled arrival':['push-in',.65,{mara:['float',.17],jules:['drift',.2]}],
+  'A ticket for two':['push-in',.5,{}],
+  'Mind the gap':['pan-right',.38,{mara:['walk-right',.66]}],
+  'The empty carriage':['pull-out',.62,{mara:['walk-right',.45],jules:['float',.2]}],
+  'A city out of time':['pan-left',.64,{}],
+};
+
+export function isMidnightTrain(project) {
+  return project?.starter==='midnight-train' || (project?.title==='The Midnight Train' && project.scenes?.some(scene=>
+    scene.title==='The last platform' && scene.shots?.some(shot=>shot.title==='An unscheduled arrival' && shot.background==='midnight-platform')));
+}
+
+export function upgradeMidnightTrain(project) {
+  if (!isMidnightTrain(project) || project.video?.motionSample===true) return;
+  project.starter='midnight-train';
+  const video=project.video ||= {};
+  video.motionSample=true;
+  if (video.speakDialogue===undefined) video.speakDialogue=true;
+  for (const scene of project.scenes) for (const shot of scene.shots) {
+    const motion=Object.hasOwn(midnightMotion,shot.title)?midnightMotion[shot.title]:null;
+    if (!motion) continue;
+    const [type,strength,layers]=motion;
+    shot.motion ||= {type,strength};
+    for (const layer of shot.layers) {
+      const rule=layer.type==='character' && Object.hasOwn(layers,layer.asset) && layers[layer.asset];
+      if (rule) layer.motion ||= {type:rule[0],strength:rule[1]};
+    }
+  }
 }
 
 const validTypes = new Set(['character', 'prop', 'image', 'bubble', 'text', 'shape', 'drawing'])
@@ -160,6 +193,12 @@ const characterChoices = {hairStyle:hairStyles,top:tops,headAngle:headAngles,bod
 const validBlocks = new Set(['action','cue','dialogue','parenthetical','transition','caption','note','lyrics'])
 export const looks = [['original','Original'],['noir','Silver nitrate'],['sepia','Warm archive'],['blue','Blue hour'],['pastel','Soft color'],['punch','High contrast']]
 const validTransitions = new Set(['cut','crossfade','fade-black','wipe-left','wipe-right','slide-left','zoom'])
+const cameraMotionTypes=new Set(['none','push-in','pull-out','pan-left','pan-right','pan-up','pan-down','handheld'])
+const layerMotionTypes=new Set(['none','walk-left','walk-right','drift','float','bounce','enter-left','enter-right','rise','pulse'])
+
+function cleanMotion(value, choices) {
+  return choices.has(value?.type)?{type:value.type,strength:numberBetween(value.strength,0,1,.5)}:undefined;
+}
 
 function cleanText(value, length, fallback = '') {
   return typeof value === 'string' ? value.replace(/\u0000/g, '').slice(0, length) : fallback
@@ -257,6 +296,7 @@ function cleanLayer(input, uniqueId) {
     locked: input.locked === true,
     flipX: input.flipX === true,
     group: identifier(input.group),
+    motion: cleanMotion(input.motion,layerMotionTypes),
   }
   switch (type) {
     case 'character':
@@ -340,6 +380,7 @@ export function validateProject(input) {
   return {
     id,
     title: title(input.title, 'Untitled storyboard'),
+    starter: input.starter==='midnight-train'?'midnight-train':undefined,
     width: Math.round(numberBetween(input.width, 120, 3840, 960)),
     height: Math.round(numberBetween(input.height, 120, 3840, 540)),
     cast,
@@ -349,7 +390,8 @@ export function validateProject(input) {
     scriptMeta:Object.fromEntries(['title','credit','author','draft','contact'].map(key=>[key,cleanText(scriptMeta[key],350)])),
     bible:{synopsis:cleanText(bible.synopsis,5000),cover:identifier(bible.cover),color:colorValue(bible.color,'#26203d'),
       notes:Object.fromEntries(Object.entries(isObject(bible.notes)?bible.notes:{}).slice(0,300).filter(([key])=>/^[a-z0-9-]{1,120}$/i.test(key)).map(([key,value])=>[key,cleanText(value,1200)]))},
-    video:{music:cleanAudio(input.video?.music),voice:cleanAudio(input.video?.voice)},
+    video:{music:cleanAudio(input.video?.music),voice:cleanAudio(input.video?.voice),motionSample:input.video?.motionSample===true || undefined,
+      speakDialogue:typeof input.video?.speakDialogue==='boolean'?input.video.speakDialogue:undefined},
     scenes: scenes.length ? scenes.map((scene, index) => {
       if (!isObject(scene)) throw new Error('The project has an invalid scene.')
       const sceneId = uniqueId(scene.id)
@@ -377,6 +419,9 @@ export function validateProject(input) {
             color: colorValue(shot.color, DEFAULT_COLOR),
             look:looks.some(([key])=>key===shot.look)?shot.look:'',
             transition:validTransitions.has(shot.transition?.type)?{type:shot.transition.type,duration:numberBetween(shot.transition.duration,.1,3,.5)}:undefined,
+            motion:cleanMotion(shot.motion,cameraMotionTypes),
+            voice:['warm','bright','deep'].includes(shot.voice)?shot.voice:undefined,
+            dialogueEnabled:typeof shot.dialogueEnabled==='boolean'?shot.dialogueEnabled:undefined,
             properties:cleanProperties(shot.properties,originalKeys),
             blocks:Array.isArray(shot.blocks)?shot.blocks.slice(0,200).filter(block=>validBlocks.has(block?.type)&&typeof block.text==='string').map(block=>({type:block.type,text:cleanText(block.text,8000)})):undefined,
             layers: layers.map(value => {

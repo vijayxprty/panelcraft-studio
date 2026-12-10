@@ -110,6 +110,13 @@ const positions = {
   }
 };
 
+const walkFrames={
+  passing:{legs:[[[-14,180],[-10,246],[19,288]],[[14,180],[21,251],[24,310]]],
+    arms:[[[-25,107],[-33,147],[-33,176]],[[25,107],[37,143],[51,166]]],tilt:-1,head:[1,0,2],lift:-1,shoe:[0,10]},
+  return:{legs:[[[-14,180],[10,249],[44,305]],[[14,180],[-4,247],[-33,297]]],
+    arms:[[[-25,107],[-35,136],[12,148]],[[25,107],[31,150],[28,179]]],tilt:-3,head:[2,1,4],lift:2,shoe:[-12,12]},
+};
+
 const gestureArms = {
   relaxed: positions.standing.arms,
   waving: positions.waving.arms,
@@ -209,7 +216,14 @@ const hairArtwork = {
 
 export const hairStyles = ['default', ...Object.keys(hairArtwork)];
 
-function face(skin, hair, style, expression, accessory, neck, elder, addGlasses, addBeard) {
+function speechMouth(shape, x, y, lip) {
+  if (shape==='open') return oval(x,y,4.7,2.5,'#512e3b',lip,1.25);
+  if (shape==='round') return oval(x,y,3.3,4.1,'#573442',lip,1.25);
+  if (shape==='wide') return group(`translate(${x} ${y})`,path('M-6-1Q1-4 6-1Q5 4 0 4Q-4 4-6-1Z','#512e3b',lip,1.2)+line('M-4-1q4-1 8 0','#fff1d8',.9));
+  return '';
+}
+
+function face(skin, hair, style, expression, accessory, neck, elder, addGlasses, addBeard, mouthShape) {
   const shadow = tone(skin, -0.22);
   const litSkin = tone(skin, 0.33);
   const [back, front, texture] = hairArtwork[style];
@@ -247,7 +261,7 @@ function face(skin, hair, style, expression, accessory, neck, elder, addGlasses,
     line('M2 52l-1 8q-1 3 5 2', shadow, 1.5) + line('M-28 56q1-2 4 0', shadow, 1.3) + ageLines +
     (addBeard ? path('M-21 62Q-16 65-12 65Q-8 68-2 66Q7 65 15 65L23 61Q22 72 13 78Q1 86-11 77Q-17 73-21 62Z', hair, ink, 1.3)
       + line('M-14 69Q-9 74-5 75M-6 68l4 6M16 68q-2 4-5 5', tone(hair, 0.23), 1) : '') +
-    mouths + path(front, hair, ink, 1.9) +
+    (speechMouth(mouthShape,7,69,lip) || mouths) + path(front, hair, ink, 1.9) +
     line(texture, tone(hair, 0.24), 1.25) +
     line('M-25 43Q-25 33-16 27', '#f7ca9b', 1.2, 'opacity=".52"') +
     faceAccessory(accessory) + (addGlasses ? faceAccessory('glasses') : '');
@@ -316,7 +330,7 @@ function rearHead(skin, hair, style, accessory, neck) {
     (helmet ? oval(0, 54, 39, 39, '#c6bac1', ink, 2.6) + line('M-31 53q4-37 36-35', '#eadbd4', 1.7) : faceAccessory(accessory));
 }
 
-function profileHead(skin, hair, style, expression, accessory, neck, glasses, beard) {
+function profileHead(skin, hair, style, expression, accessory, neck, glasses, beard, mouthShape) {
   const [back, front, texture] = hairArtwork[style];
   const shadow = tone(skin, -0.24);
   const brow = { neutral: 'M7 48q6-2 11-1', happy: 'M7 47q6-3 11-2', sad: 'M7 47q6 2 11 1',
@@ -334,7 +348,7 @@ function profileHead(skin, hair, style, expression, accessory, neck, glasses, be
     path('M-17 43Q-17 28 6 28Q27 31 26 48L26 52L34 61Q34 64 27 65L25 73Q20 81 10 81Q-4 79-11 67Q-20 70-24 60Q-25 52-17 52Z', skin) +
     path('M-22 55q-5 7 3 11l8-1q8 12 18 13l14 0q-8 8-21 1q-8-4-13-12q-8 3-11-6Z', shadow, 'none') +
     cheek + line(brow, hair, 1.7) + eye + line('M-22 58q3-3 6 1m44 4h2', shadow, 1.55) +
-    facialHair + line(mouth, tone(skin, -0.45), 1.75) + path(front, hair, ink, 1.9) +
+    facialHair + (speechMouth(mouthShape,20,69,tone(skin,-0.45)) || line(mouth, tone(skin, -0.45), 1.75)) + path(front, hair, ink, 1.9) +
     line(texture, tone(hair, 0.24), 1.25) + faceAccessory(accessory) + frame;
 }
 
@@ -500,10 +514,11 @@ function humanArt(profile, options) {
   const expression = expressions.includes(options.expression) ? options.expression : 'neutral';
   const style = tops.includes(options.top) && options.top !== 'default' ? options.top : naturalTop;
   const hairStyle = Object.hasOwn(hairArtwork, options.hairStyle) ? options.hairStyle : naturalHairStyle;
-  const naturalPose = positions[pose];
   const customStance = Object.hasOwn(stancePositions, options.stance) ? options.stance : null;
   const stance = customStance ?? pose;
-  const { legs, tilt, lift } = customStance ? stancePositions[customStance] : naturalPose;
+  const step=stance==='walking' && Object.hasOwn(walkFrames,options.walkPhase)?walkFrames[options.walkPhase]:null;
+  const naturalPose = pose==='walking' && step ? step : positions[pose];
+  const { legs, tilt, lift } = step || (customStance ? stancePositions[customStance] : naturalPose);
   const customGesture = Object.hasOwn(gestureArms, options.gesture) ? options.gesture : null;
   const gesture = customGesture ?? pose;
   const arms = customGesture ? gestureArms[customGesture] : naturalPose.arms;
@@ -521,8 +536,8 @@ function humanArt(profile, options) {
   const headAccessory = ['glasses', 'beard'].includes(accessory) ? 'none' : accessory;
   const { scaleX, scaleY, neck } = measures[stature];
   const grounding = stance === 'sitting' ? 5 : stance === 'running' ? -6 : 0;
-  const frontShoe = stance === 'running' ? 12 : stance === 'walking' ? -9 : 0;
-  const backShoe = stance === 'walking' ? 14 : stance === 'running' ? -22 : stance === 'kneeling' ? -161 : 0;
+  const frontShoe = step?.shoe[1] ?? (stance === 'running' ? 12 : stance === 'walking' ? -9 : 0);
+  const backShoe = step?.shoe[0] ?? (stance === 'walking' ? 14 : stance === 'running' ? -22 : stance === 'kneeling' ? -161 : 0);
   const limbScale = stature === 'child' ? 0.86 : 1;
   const armsOut = gesture === 'pointing' || gesture === 'running';
   const bothArmsInFront = ['crossed', 'hands-on-hips'].includes(gesture) && !rear;
@@ -549,9 +564,9 @@ function humanArt(profile, options) {
   if (rear && !headSideways) {
     headArt = rearHead(skin, hair, hairStyle, headAccessory, neck);
   } else if (headSideways || sideOn) {
-    headArt = profileHead(skin, hair, hairStyle, expression, headAccessory, neck, addGlasses, addBeard);
+    headArt = profileHead(skin, hair, hairStyle, expression, headAccessory, neck, addGlasses, addBeard, options.mouth);
   } else {
-    headArt = face(skin, hair, hairStyle, expression, headAccessory, neck, elder, addGlasses, addBeard);
+    headArt = face(skin, hair, hairStyle, expression, headAccessory, neck, elder, addGlasses, addBeard, options.mouth);
   }
   const armBehind = sleeve(arms[0], shirt, tone(skin, -0.11), style, true);
   const chest = rear ? rearTorso(outfit, style, accessory) : torso(outfit, pants, style, accessory);
@@ -591,7 +606,7 @@ function creatureArt(id, options, color) {
       rect(72, 109, 78, 72, colorFill, 16) + rect(90, 124, 41, 23, '#414b64', 6) +
       path('M66 69q-4-17 14-26l22-7h28q23 2 28 27v28q-1 19-23 24H91Q71 109 67 93Z', pale) +
       rect(75, 60, 74, 43, '#3f4b62', 12) +
-      line(eye, '#f8cd7f', 4) + line('M99 88q10 3 20 0', '#95bec0', 2.6) +
+      line(eye, '#f8cd7f', 4) + (options.mouth?rect(101,85,options.mouth==='wide'?17:13,options.mouth==='round'?8:5,'#95bec0',3,'none'):line('M99 88q10 3 20 0', '#95bec0', 2.6)) +
       path('M124 35l8-27h4l-2 30Z', shade) + oval(135, 9, 5, 5, '#e69c65', ink, 2) +
       line('M98 134h6m6 0h6m6 0h3M80 158h30', '#efce91', 2.6);
   } else if (id === 'moss') {

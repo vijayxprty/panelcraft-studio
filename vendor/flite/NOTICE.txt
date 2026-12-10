@@ -1,0 +1,18 @@
+Offline dialogue synthesis
+
+The flite.wasm file is the unmodified binary published in
+@echogarden/flite-wasi 0.1.1. The Flite code and bundled voices are
+redistributed under the original terms in COPYING.
+
+Source and build reference
+https://github.com/echogarden-project/flite-wasi
+https://github.com/festvox/flite
+https://registry.npmjs.org/@echogarden/flite-wasi/-/flite-wasi-0.1.1.tgz
+
+Binary SHA-256
+f975276f4f2a6de78613f197533aac2167d181b77020866d142d594bcc2a0e80
+
+The JavaScript files in wasi/ are the unmodified distribution from
+@bjorn3/browser_wasi_shim 0.4.2, redistributed under its MIT license.
+https://github.com/bjorn3/browser_wasi_shim
+https://registry.npmjs.org/@bjorn3/browser_wasi_shim/-/browser_wasi_shim-0.4.2.tgz
