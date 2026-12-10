@@ -1,6 +1,7 @@
 import { makeZip, makeScreenplayPdf, newProject, newShot, uid } from './project.js';
 
 export const blockTypes = ['action','cue','dialogue','parenthetical','transition','caption','note','lyrics'];
+const wordTypes = ['title','author','heading','split',...blockTypes];
 const fdxTypes = {action:'Action',cue:'Character',dialogue:'Dialogue',parenthetical:'Parenthetical',
   transition:'Transition',caption:'Action',note:'ScriptNote',lyrics:'Lyrics'};
 const encoder=new TextEncoder();
@@ -256,6 +257,13 @@ function wordFountain(paragraphs) {
   }).join('\n');
 }
 
+function wordStyleType(style) {
+  const name=style.toLowerCase().replace(/[\s_-]/g,'').replace(/^(?:panelcraft|pc)/,'');
+  if (/^heading\d+$/.test(name) || name==='sceneheading' || name==='slugline') return 'heading';
+  if (name==='character' || name==='charactercue') return 'cue';
+  return wordTypes.includes(name)?name:'';
+}
+
 export async function importScreenplay(file) {
   if (!file || file.size>12_000_000) throw new Error('Choose a script file smaller than 12 MB.');
   const extension=file.name.toLowerCase().split('.').at(-1);
@@ -263,25 +271,27 @@ export async function importScreenplay(file) {
   if (extension==='docx') {
     const document=dom(await readWordDocument(await file.arrayBuffer()));
     const namespace='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-    const records=[], plain=[], meta={};
-    let hasTypedContent=false;
-    for (const paragraph of Array.from(document.getElementsByTagNameNS(namespace,'p'))) {
+    const paragraphs=Array.from(document.getElementsByTagNameNS(namespace,'p'),paragraph=>{
       const text=wordText(paragraph,namespace);
       const style=paragraph.getElementsByTagNameNS(namespace,'pStyle')[0]?.getAttributeNS(namespace,'val') || '';
-      plain.push(text);
+      return {text, style, type:wordStyleType(style)};
+    });
+    if (!paragraphs.some(({text})=>text.trim())) throw new Error('No screenplay text was found in the Word document.');
+    const seen=new Set(paragraphs.map(({type})=>type));
+    const typed=paragraphs.some(({style,type})=>type && /^(?:panelcraft|pc)/i.test(style)) || seen.has('cue') && seen.has('dialogue');
+    if (!typed) return parseFountain(wordFountain(paragraphs.map(({text})=>text)));
+    const records=[], meta={};
+    for (const {text,type} of paragraphs) {
       if (!text.trim()) continue;
-      if (style==='PCTitle' || style==='PCAuthor') {
-        meta[style==='PCTitle'?'title':'author']=text;
-        continue;
+      if (type==='title' || type==='author') {
+        meta[type]=text;
+      } else if (type==='split' && text.trim()!=='[Panelcraft shot break]') {
+        records.push({type:'action',text});
+      } else {
+        records.push({type:type || (heading.test(text)?'heading':'action'),text});
       }
-      const type=style.startsWith('PC')?style.slice(2).toLowerCase():'';
-      if (type==='heading' || type==='split' || blockTypes.includes(type)) {
-        hasTypedContent=true;
-        records.push({type,text});
-      } else records.push({type:heading.test(text)?'heading':'action',text});
     }
-    if (!plain.some(text=>text.trim())) throw new Error('No screenplay text was found in the Word document.');
-    return hasTypedContent?fromLines(records,meta):parseFountain(wordFountain(plain));
+    return fromLines(records,meta);
   }
   return parseFountain(await file.text());
 }
@@ -331,13 +341,12 @@ function wordParagraph(type,text) {
 async function wordDocument(project) {
   const body=wordParagraph('title',project.title)+(project.scriptMeta?.author?wordParagraph('author',project.scriptMeta.author):'')+'<w:p><w:r><w:br w:type="page"/></w:r></w:p>'+
     rows(project).map(block=>wordParagraph(block.type,block.text)).join('');
-  const types=['title','author','heading','split',...blockTypes];
-  const styles=types.map(type=>{
+  const styles=wordTypes.map(type=>{
     const name='PC'+type.charAt(0).toUpperCase()+type.slice(1);
     const inset={cue:2900,dialogue:1450,parenthetical:2200,lyrics:1450}[type]||0;
     const alignment={title:'center',author:'center',caption:'center',transition:'right'}[type];
     const after=type==='split'?0:150;
-    return `<w:style w:type="paragraph" w:styleId="${name}"><w:name w:val="${type}"/><w:pPr><w:spacing w:after="${after}" w:line="240"/>${inset?`<w:ind w:left="${inset}"/>`:''}${alignment?`<w:jc w:val="${alignment}"/>`:''}</w:pPr><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="24"/>${['title','heading','cue'].includes(type)?'<w:b/>':''}</w:rPr></w:style>`;
+    return `<w:style w:type="paragraph" w:styleId="${name}"><w:name w:val="Panelcraft ${type}"/><w:pPr><w:spacing w:after="${after}" w:line="240"/>${inset?`<w:ind w:left="${inset}"/>`:''}${alignment?`<w:jc w:val="${alignment}"/>`:''}</w:pPr><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="24"/>${['title','heading','cue'].includes(type)?'<w:b/>':''}</w:rPr></w:style>`;
   }).join('');
   const contentTypes='<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>';
   const rel=(type,target)=>`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${type}" Target="${target}"/></Relationships>`;
