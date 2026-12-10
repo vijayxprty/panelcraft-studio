@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#241d42">
+  <meta name="description" content="A free visual storyboard studio with an original, customizable illustration library.">
+  <title>Panelcraft Studio</title>
+  <link rel="icon" href="./mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./studio.css">
+  <script type="module" src="./studio.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <button id="projects-button" class="wordmark" title="Open projects"><span class="logo"></span><span>Panelcraft<span class="wordmark-studio"> Studio</span></span></button>
+    <div class="mast-divider"></div>
+    <button id="project-name" class="project-name" title="Project settings">Loading board…</button>
+    <div class="mast-spacer"></div>
+    <span class="save-status" id="save-status" role="status">Opening studio…</span>
+    <button class="top-button" data-action="help" title="Help and shortcuts"><span data-icon="help"></span><span class="help-label">Help</span></button>
+    <button class="primary export-button" data-action="export"><span data-icon="export"></span>Export</button>
+  </header>
+
+  <div class="studio-layout">
+    <nav class="toolrail" aria-label="Editor tools">
+      <div class="toolrail-main" id="toolrail-main"></div>
+      <div class="rail-bottom">
+        <button class="rail-button" data-action="undo" title="Undo (Ctrl/⌘ Z)"><span data-icon="undo"></span><span>Undo</span></button>
+        <button class="rail-button" data-action="redo" title="Redo (Ctrl/⌘ Shift Z)"><span data-icon="redo"></span><span>Redo</span></button>
+      </div>
+    </nav>
+
+    <main class="workarea">
+      <header class="workspace-header">
+        <div class="mode-switch" id="mode-switch" aria-label="Workspace view"></div>
+        <button class="quiet button-play" data-action="present"><span data-icon="play"></span><span>Play board</span></button>
+      </header>
+      <section class="edit-view" id="edit-view" aria-label="Canvas editor">
+        <div class="workspace-stage" id="stage">
+          <div class="stage-heading">
+            <div class="shot-kicker" id="shot-kicker"></div>
+            <div class="stage-title-row"><h1 id="shot-title"></h1><button class="icon-button stage-edit" data-action="shot-settings" title="Edit shot details" aria-label="Edit shot details"><span data-icon="edit"></span></button></div>
+          </div>
+          <div class="artboard-space" id="artboard-space">
+            <div class="artboard-viewport" id="artboard-viewport"></div>
+          </div>
+          <div class="stage-footer">
+            <div class="stage-options" id="stage-options"></div>
+            <div class="zoom" aria-label="Canvas zoom">
+              <button class="icon-button" data-action="zoom-out" aria-label="Zoom out"><span data-icon="minus"></span></button>
+              <button class="zoom-label" data-action="zoom-fit" id="zoom-label" aria-label="Fit canvas">Fit</button>
+              <button class="icon-button" data-action="zoom-in" aria-label="Zoom in"><span data-icon="plus"></span></button>
+              <span class="zoom-divider"></span>
+              <button class="icon-button" data-action="zoom-fit" aria-label="Reset canvas zoom" title="Fit canvas"><span data-icon="expand"></span></button>
+            </div>
+          </div>
+        </div>
+        <section class="timeline" aria-labelledby="timeline-title">
+          <header class="timeline-header"><div class="timeline-label"><span data-icon="film"></span><h2 id="timeline-title">Storyboard</h2><span class="small-meta" id="timeline-meta"></span></div>
+          <div class="timeline-actions"><button class="quiet" data-action="new-scene"><span data-icon="plus"></span>Scene</button><button class="soft-button" data-action="new-shot"><span data-icon="plus"></span>Shot</button></div></header>
+          <div class="timeline-track" id="timeline-track"></div>
+        </section>
+      </section>
+      <section class="alternate-view" id="alternate-view" hidden></section>
+    </main>
+
+    <aside class="shelf" id="shelf" aria-label="Assets and inspector">
+      <div id="shelf-head"></div>
+      <div id="shelf-controls"></div>
+      <div class="shelf-content" id="shelf-content"></div>
+    </aside>
+  </div>
+
+  <dialog id="dialog" class="dialog"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <input type="file" id="upload" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
+  <input type="file" id="import-board" accept=".json,application/json" hidden>
+  <input type="file" id="import-script" accept=".txt,.fountain,text/plain" hidden>
+  <noscript>Enable JavaScript to open Panelcraft Studio.</noscript>
+</body>
+</html>
